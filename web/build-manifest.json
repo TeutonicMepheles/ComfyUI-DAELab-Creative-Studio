@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "141dc7e23e0c4338f67f5519c5a2a4cd19d99492c2f15d8e63de81c1baeaf6dd",
+  "sourceFingerprint": "29c30ec8257b83704785b90b91b9f6ceea564f52049d3c4af97e091c94ce10d0",
   "files": [
     {
       "path": "AGENTS.md",
@@ -1036,7 +1036,7 @@
     },
     {
       "path": "integrations/comfyui/business/app_mode_bypass.js",
-      "sha256": "6eac81971879e04809561d7fb00a03452d1874890c4e743554f5c7c1499907fc"
+      "sha256": "8e8a19d183d14a405d59109bc3172b75fba9f53694baba984c151aa241a2ce29"
     },
     {
       "path": "integrations/comfyui/business/app_mode_bypass_model.mjs",
@@ -1220,7 +1220,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "1a13f0c1211c212e77a87950ded9b1a3719c6928fb9aa7971a3a8ee1857c90b6"
+      "sha256": "c83f399a7fbdb4cb33e7a6c217232682c25d1d877f4f7d934a5baa32e2602234"
     },
     {
       "path": "integrations/comfyui/media_exports.js",
