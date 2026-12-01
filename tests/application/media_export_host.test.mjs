@@ -20,7 +20,8 @@ for(const proxied of [false,true])test(`real VideoEdit integration uses HTTP sna
         const entered=new Promise(resolve=>{enter=resolve;}),completion=new Promise(resolve=>{release=resolve;});
         const gate={requestId,entered,completion,enter,release};lookupGates.push(gate);nextLookupGate=gate;return gate;
     }
-    const app={graph,rootGraph:graph,isGraphReady:true,configuringGraph:false,canvas:{selected_nodes:{}},extensionManager:{workflow:{activeWorkflow:{}},toast:{add(){}}},registerExtension(value){extension=value;}};
+    const notices=[];
+    const app={graph,rootGraph:graph,isGraphReady:true,configuringGraph:false,canvas:{selected_nodes:{}},extensionManager:{workflow:{activeWorkflow:{}},toast:{add(value){notices.push(value);}}},registerExtension(value){extension=value;}};
     let historyEdits=0;
     const history={begin(){historyEdits++;},end(){},amend(fn){fn();},undo(){},redo(){}};
     const api={queuePrompt(){throw Error('native queue must never be invoked by UI');},async fetchApi(url,options={}){
@@ -82,6 +83,16 @@ for(const proxied of [false,true])test(`real VideoEdit integration uses HTTP sna
     const a=new Node(1,101),b=new Node(2,102);a.onNodeCreated();b.onNodeCreated();
     const [pa,pb]=[...panels.values()];const originalSlots=a.inputs.map(i=>i.name);
     await Promise.all([pa,pb].map(panel=>panel.when(p=>p.lastState!==null&&!p.lastState.unresolved,'initial reference load')));
+    for(let frame=0;frame<30;frame++)for(const node of [a,b])assert.equal(adapters.get('daelab.video-edit').canConnectOutput(node),false);
+    assert.equal(notices.length,0,'canvas availability polling must not show connection warnings');
+    assert.equal(a.onConnectOutput(0,'COMFYTV_VIDEO',{name:'video'},{}),false);
+    assert.equal(notices.length,1,'an unavailable native connection explains the rejection');
+    assert.equal(a.onConnectOutput(0,'COMFYTV_VIDEO',{name:'source_video'},{type:'DAELAB.MediaUpload',properties:{editOutput:{nodeId:String(a.id)}}}),true);
+    assert.equal(notices.length,1,'waiting result connections do not warn');
+    app.configuringGraph=true;
+    assert.equal(a.onConnectOutput(0,'COMFYTV_VIDEO',{name:'video'},{}),true);
+    app.configuringGraph=false;
+    assert.equal(notices.length,1,'restoring existing connections does not warn');
     await pa.host.exportVideo();await pb.host.exportVideo();
     assert.deepEqual(a.inputs.map(i=>i.name),originalSlots);assert.equal(a.outputs.length,2);
     const submitted=requests.filter(([url])=>url==='/daelab/studio/media-exports').map(([,_,body])=>JSON.parse(body));

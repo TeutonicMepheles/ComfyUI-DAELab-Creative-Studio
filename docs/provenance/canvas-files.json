@@ -297,14 +297,15 @@
       "source": "web/video_edit.js",
       "destination": "frontend/src/integrations/comfyui/canvas/video_edit.js",
       "sourceSha256": "cff552275a3cdcc69a505a353801c0a9d781d82b7cef4ecc017ca35ca9f87aa6",
-      "destinationSha256": "5a5fd9217b299099b631d2306321f237bbb5a5fa1e8c3601a1c2285d1c42e61d",
+      "destinationSha256": "465fa0378770bb1413fa11a8c4594be5269f01efd42180809da874f2c3de0f93",
       "changes": [
         "2026-11-02: Freeze all results of direct batch editing inputs and resolve each saved timeline member without a single-preview fallback.",
         "relocate into owner layer; rewrite relative module/style/resource paths",
         "Traceability agent M5 HTTP export-service integration in progress; hash synchronized for asset-focused checks, final host freeze waits for that owner handoff.",
         "Unify native export-reference loading; preserve damaged raw properties, diagnose once per load, and hold an unresolved submission lock until reference identity is verified. Normal native/proxy JSON behavior retained.",
         "Save As owner rebinding and verified copied-output projection preserve original source/request/asset provenance; explicit copy export establishes a new owner identity; legacy prepareCopy/remapCopy behavior remains unchanged.",
-        "2026-11-03 task51: hide duplicate generation success/scope copy; automatically materialize verified editor exports once with persistent lazy video lineage and original asset identity; preserve lifecycle and error feedback."
+        "2026-11-03 task51: hide duplicate generation success/scope copy; automatically materialize verified editor exports once with persistent lazy video lineage and original asset identity; preserve lifecycle and error feedback.",
+        "2026-12-01: Keep output availability polling side-effect free; show the export-required warning only when a native connection is attempted."
       ],
       "kind": "production-source"
     },
