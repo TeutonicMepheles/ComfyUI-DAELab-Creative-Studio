@@ -228,12 +228,16 @@ function observeInspector() {
     });
     observer.observe(document.body, { childList: true, subtree: true });
 }
-app.registerExtension({
-    name: EXTENSION_NAME,
-    setup() {
-        ensureStyles();
-        observeInspector();
-        modePollTimer ??= setInterval(pollSelectedInputModes, MODE_POLL_INTERVAL_MS);
-        queueSync();
-    },
-});
+// CNL's inspector covers both packages when its coexistence module is served.
+const cnlOwnership = await import("/daelab/coexistence.js").catch(() => null);
+if (!Array.isArray(cnlOwnership?.YIELDED_EXTENSIONS)) {
+    app.registerExtension({
+        name: EXTENSION_NAME,
+        setup() {
+            ensureStyles();
+            observeInspector();
+            modePollTimer ??= setInterval(pollSelectedInputModes, MODE_POLL_INTERVAL_MS);
+            queueSync();
+        },
+    });
+}
