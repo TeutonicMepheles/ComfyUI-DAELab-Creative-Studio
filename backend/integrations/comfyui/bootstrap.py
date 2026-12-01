@@ -182,6 +182,7 @@ def assemble(entry_file: str):
         raise RuntimeError("Creative Studio internal generation node ownership overlaps")
     from ....compat.workflows import readonly_node_mappings
     compatibility_mappings = readonly_node_mappings()
+    compatibility_mappings.pop("DAELAB.LibTV.StoryboardBatch", None)
     if arbitration is not None:
         compatibility_mappings = filter_readonly_mappings(compatibility_mappings, arbitration)
     if compatibility_mappings.keys() & (canvas_mappings.keys() | business_mappings.keys() | generation_mappings.keys()):
