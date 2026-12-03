@@ -353,7 +353,7 @@
       "source": "web/video_tasks.css",
       "destination": "frontend/src/features/generation/video_tasks.css",
       "sourceSha256": "f662c345f3f44010d82961172cb0954db3b8ec2ffb086dfb65cf11c89a0cbf07",
-      "destinationSha256": "5ac5991b3181d1d81795eb5d971b83e18f2f35d631f6419fc1fbdd4a99aec197",
+      "destinationSha256": "28ae9a5654ff00f28eb5dd07aabce903e7717ccc841aec2b6feeb5162efb643e",
       "kind": "production-source",
       "changes": [
         "2026-11-03: Correct the credit graphic to the host account balance Lucide coins icon, inlined as a yellow mask without host CSS/font dependencies.",
@@ -363,7 +363,8 @@
         "PR #12: table-driven generation, frame/reference selection and batch LLM workflow; follow-up preserves task archives and legacy table input. Original upstream hash retained.",
         "2026-11-04: split image/video creation entries with legacy compatibility, provider source capsules, editable text templates and linked draft locking; grouped creation menu. Source preview and automated checks only; final host acceptance pending.",
         "2026-11-04 task24: compact typed media surface, new 5:4 defaults, provider colors and matching model menu typography/icon alignment; upward constrained popovers. Original source identity retained.",
-        "2026-11-05: normalize the six reviewed typography roles; preserve interactions and icon exceptions."
+        "2026-11-05: normalize the six reviewed typography roles; preserve interactions and icon exceptions.",
+        "2026-12-01: Keep long prompts scrollable in generation panels and contain overscroll within the prompt area."
       ]
     },
     {

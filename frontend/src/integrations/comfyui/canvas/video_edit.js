@@ -25,9 +25,7 @@ const exportOwners=new Set(),workflowSessions=new WeakMap();let workflowSequence
 const stateLabels={pending:'等待提交',submitting:'正在提交',submitted:'等待导出',running:'正在导出',fetching:'正在核验成片',succeeded:'导出完成',failed:'导出失败',cancelled:'导出已取消',unknown:'提交结果待核对',needs_recovery:'原任务待核对'};
 const taskStates={pending:'queued',submitting:'running',submitted:'queued',running:'running',fetching:'running',succeeded:'success',failed:'error',cancelled:'cancelled',unknown:'recovery',needs_recovery:'recovery'};
 function canConnectOutput(node){
-    if(resultFor(node))return true;
-    app.extensionManager.toast.add({severity:'warn',summary:'暂不能连接',detail:'请先成功导出当前剪辑，再连接下游节点。',life:3500});
-    return false;
+    return !!resultFor(node);
 }
 async function request(path,data,signal){const response=await api.fetchApi(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal});const result=await response.json();if(!response.ok)throw new Error(result.error?.message||result.error||'处理失败，请重试');return result;}
 function install(node){
@@ -250,7 +248,10 @@ app.registerExtension({name:'DAELAB.VideoEdit',beforeConfigureGraph(){loadEpoch+
     const connections=type.prototype.onConnectionsChange;type.prototype.onConnectionsChange=function(){connections?.apply(this,arguments);requestAnimationFrame(()=>this.__videoEdit?.syncConnections());};
     const connect=type.prototype.onConnectOutput;type.prototype.onConnectOutput=function(index,inputType,input,target){
         const waiting=target?.type==='DAELAB.MediaUpload'&&input?.name==='source_video'&&target.properties?.editOutput?.nodeId===String(this.id);
-        if(!app.configuringGraph&&!waiting&&!canConnectOutput(this))return false;
+        if(!app.configuringGraph&&!waiting&&!canConnectOutput(this)){
+            app.extensionManager.toast.add({severity:'warn',summary:'暂不能连接',detail:'请先成功导出当前剪辑，再连接下游节点。',life:3500});
+            return false;
+        }
         return connect?.apply(this,arguments)??true;
     };
     const removed=type.prototype.onRemoved;type.prototype.onRemoved=function(){this.__videoEdit?.destroy();removed?.apply(this,arguments);};
