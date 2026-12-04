@@ -407,7 +407,7 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
    const removeMaterial=()=>{if(node.mode||generation.submitting||active(current()))return;editor.change(t=>{removeMaterialItem(t,row.id,asset.fieldId,asset.id);});};
    const thumb=element('div',materials,'video-task-material');thumb.title=asset.name;thumb.setAttribute('aria-label',asset.name||'参考素材');
    const media=asset.kind==='video'?videoThumb(asset,thumb):mediaThumb(asset,thumb);if(asset.kind==='video'){media.onloadedmetadata=null;if(asset.poster||asset.thumbnailUrl)media.poster=asset.poster||asset.thumbnailUrl;}
-   materialPreviews.push(bindMaterialThumbnail(thumb,media,index,{cell:materials,remove:removeMaterial}));
+   materialPreviews.push(bindMaterialThumbnail(thumb,media,index,{cell:materials,remove:removeMaterial,previewAbove:true}));
    materialLabels.push({asset,index,badge:thumb.querySelector('.dae-table-material-index')});
    const openPreview=()=>{const dialog=editor.openDialog(asset.name||'参考素材'),preview=element(asset.kind==='video'?'video':'img',dialog);preview.src=asset.url;if(asset.kind==='video'){preview.controls=true;preview.preload='metadata';dialog.addEventListener('close',()=>{preview.pause();preview.removeAttribute('src');preview.load();},{once:true});}const remove=button('移除素材',()=>{removeMaterial();dialog.close();});remove.disabled=active(current())||generation.submitting||!!node.mode;dialog.append(remove,button('关闭',()=>dialog.close()));};
    thumb.ondblclick=openPreview;thumb.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();openPreview();}};

@@ -1,11 +1,14 @@
 import {stopCanvasPropagation} from './creative_events.mjs';
 const el=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls||'';if(text)e.textContent=text;return e;};
 
-export function bindMaterialThumbnail(item,media,index,{cell,remove,bindDrag}={}){
+let activeAbovePreview=null;
+
+export function bindMaterialThumbnail(item,media,index,{cell,remove,bindDrag,previewAbove=false}={}){
     item.classList.add('dae-table-material');item.tabIndex=0;
     const face=el('div','dae-table-material-face');face.append(media,el('span','dae-table-material-index',String(index+1)));item.append(face);
     media.draggable=false;
     const video=media.tagName==='VIDEO';
+    const keepThumbnail=previewAbove&&!video;
     if(!video){media.loading='lazy';media.decoding='async';}
     const seek=()=>{if(media.duration>0)media.currentTime=Math.min(.1,media.duration/2);};
     if(video){media.controls=false;media.muted=true;media.playsInline=true;media.preload='metadata';media.addEventListener('loadedmetadata',seek);}
@@ -18,7 +21,8 @@ export function bindMaterialThumbnail(item,media,index,{cell,remove,bindDrag}={}
         window[method]('resize',scheduleLayout);window[method]('blur',dismiss);window[method]('dae-canvas-layout',scheduleLayout);document[method]('scroll',scheduleLayout,true);document[method]('keydown',escape,true);document[method]('pointerup',release);document[method]('pointermove',trackPointer);
         if(!add&&layoutFrame!==null){cancelAnimationFrame(layoutFrame);layoutFrame=null;}
     }
-    function restore(keepFocus=true){pendingHover=null;clearTimeout(closeTimer);closeTimer=null;cancelAnimationFrame(dragFrame);dragFrame=null;dragging=false;dragPreview?.remove();dragPreview=null;for(const type of ['dragenter','dragover'])document.removeEventListener(type,moveDragPreview,true);delete item.dataset.materialDragging;zooming=false;animation?.cancel();animation=null;closing=false;if(!overlay)return;const focused=overlay.contains(document.activeElement);if(video){media.pause();media.controls=false;}const old=overlay;overlay=null;item.append(face);old.remove();anchor=null;listen(false);if(keepFocus&&focused&&eligible())item.focus({preventScroll:true});}
+    function restore(keepFocus=true){pendingHover=null;clearTimeout(closeTimer);closeTimer=null;cancelAnimationFrame(dragFrame);dragFrame=null;dragging=false;dragPreview?.remove();dragPreview=null;for(const type of ['dragenter','dragover'])document.removeEventListener(type,moveDragPreview,true);delete item.dataset.materialDragging;zooming=false;animation?.cancel();animation=null;closing=false;if(!overlay)return;if(activeAbovePreview===dismissAbove)activeAbovePreview=null;const focused=overlay.contains(document.activeElement);if(video){media.pause();media.controls=false;}const old=overlay;overlay=null;if(!keepThumbnail)item.append(face);old.remove();anchor=null;listen(false);if(keepFocus&&focused&&eligible())item.focus({preventScroll:true});}
+    function dismissAbove(){restore(false);}
     function animateBounds(to,duration,from=overlay.getBoundingClientRect()){
         animation?.cancel();animation=null;
         const frame=rect=>Object.fromEntries(['left','top','width','height'].map(key=>[key,rect[key]+'px']));
@@ -31,21 +35,39 @@ export function bindMaterialThumbnail(item,media,index,{cell,remove,bindDrag}={}
         if(dragging||!overlay||document.fullscreenElement===media||overlay.contains(document.fullscreenElement))return;
         if(!animate||reduced()||!item.isConnected){restore();return;}
         if(closing)return;closing=true;if(video){media.pause();media.controls=false;}
-        animateBounds(item.getBoundingClientRect(),150);
+        const rect=item.getBoundingClientRect();
+        const bounds=previewBounds(rect);
+        if(!bounds){restore();return;}
+        animateBounds(animationAnchor(rect,bounds),150);
     }
     function previewBounds(rect){
         const nativeWidth=video?media.videoWidth:media.naturalWidth,nativeHeight=video?media.videoHeight:media.naturalHeight;
         if(!nativeWidth||!nativeHeight)return null;
         const ratio=nativeWidth/nativeHeight;
-        const limit=Math.min(320,innerWidth-16,innerHeight-16),width=ratio>=1?limit:limit*ratio,height=ratio>=1?limit/ratio:limit;
-        const left=Math.max(8,Math.min(rect.left,innerWidth-width-8)),top=Math.max(8,Math.min(rect.top,innerHeight-height-8));
+        const inset=8;
+        const bottom=Math.min(rect.top-inset,innerHeight-inset);
+        const canvasTop=previewAbove?item.closest('.dae-creative')?.getBoundingClientRect().top??0:0;
+        const roomAbove=bottom-Math.max(0,canvasTop)-inset;
+        if(previewAbove&&roomAbove<32)return null;
+        const limit=Math.min(320,innerWidth-2*inset,innerHeight-2*inset,
+            previewAbove?roomAbove*Math.max(1,ratio):Infinity);
+        if(limit<=0)return null;
+        const width=ratio>=1?limit:limit*ratio,height=ratio>=1?limit/ratio:limit;
+        const left=Math.max(inset,Math.min(rect.left,innerWidth-width-inset));
+        const top=previewAbove?bottom-height:Math.max(inset,Math.min(rect.top,innerHeight-height-inset));
         return {left,top,width,height};
+    }
+    function animationAnchor(rect,bounds){
+        if(!previewAbove)return rect;
+        const width=Math.min(rect.width,bounds.width),height=Math.min(rect.height,bounds.height);
+        return {left:bounds.left,top:bounds.top+bounds.height-height,width,height};
     }
     function mediaReady(){if(overlay)layout();else if(pendingHover&&item.matches(':hover'))show(pendingHover);}
     function show(e){
-        if(!eligible()||dragging||e.ctrlKey||e.buttons||!item.isConnected)return;if(overlay){hold();return;}
+        if(!eligible()||dragging||e.ctrlKey||e.buttons||!item.isConnected||removeButton?.contains(e.target))return;if(overlay){hold();return;}
         const rect=item.getBoundingClientRect(),bounds=previewBounds(rect);
         if(!bounds){pendingHover={ctrlKey:e.ctrlKey,buttons:e.buttons};return;}pendingHover=null;
+        if(previewAbove){activeAbovePreview?.();activeAbovePreview=dismissAbove;}
         const {left,top,width,height}=bounds;
         anchor=rect;
         overlay=el('div','dae-ui dae-table-material-preview');overlay.setAttribute('aria-label',item.getAttribute('aria-label')||'素材预览');overlay.style.cssText=`left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
@@ -63,8 +85,10 @@ export function bindMaterialThumbnail(item,media,index,{cell,remove,bindDrag}={}
         },{passive:false});
         overlay.addEventListener('dblclick',e=>{e.preventDefault();e.stopPropagation();restore();item.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));},true);
         if(video){media.controls=true;media.muted=false;}
-        overlay.append(face);(item.closest('dialog')||document.body).append(overlay);listen(true);
-        animateBounds(bounds,220,rect);
+        const previewFace=keepThumbnail?face.cloneNode(true):face;
+        if(keepThumbnail)previewFace.querySelector('img').loading='eager';
+        overlay.append(previewFace);(item.closest('dialog')||document.body).append(overlay);listen(true);
+        animateBounds(bounds,220,animationAnchor(rect,bounds));
     }
     function hold(){
         clearTimeout(closeTimer);closeTimer=null;
@@ -84,11 +108,11 @@ export function bindMaterialThumbnail(item,media,index,{cell,remove,bindDrag}={}
         if(!overlay||dragging)return;
         const rect=item.getBoundingClientRect();
         if(!eligible()||!item.isConnected||!rect.width||!rect.height){restore(false);return;}
-        const bounds=previewBounds(rect);if(!bounds)return;
-        const target=closing?rect:bounds;
+        const bounds=previewBounds(rect);if(!bounds){restore(false);return;}
+        const target=closing?animationAnchor(rect,bounds):bounds;
         if(['left','top','width','height'].some(key=>Math.abs(rect[key]-anchor[key])>.5||Math.abs(parseFloat(overlay.style[key])-target[key])>.5)){
             anchor=rect;
-            if(animation||closing)animateBounds(target,closing?150:220);
+            if(animation||closing)animateBounds(target,closing?150:220,previewAbove?target:undefined);
             else for(const key of ['left','top','width','height'])overlay.style[key]=target[key]+'px';
         }
     }
