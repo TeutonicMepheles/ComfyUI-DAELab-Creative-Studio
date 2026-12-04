@@ -41,7 +41,7 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
  state.table=normalizeTable(state.table);
  if(state.source)syncVideoTaskReferences(state);
  if(!data.value){const saved=videoResultAssets(node);if(saved.ready)state.table.records[0].values[state.fieldId]=saved.assets.map(a=>({...a,id:uid()}));}
- let disposed=false,frame=null,generation=null,promptUI=null,binding=null,promptStamp='',resultsStamp='',lastStored='',sourceKey='',inputError='',linkedTable=null,lastMode=node.mode,notice='';
+ let disposed=false,frame=null,generation=null,promptUI=null,binding=null,promptStamp='',lastStored='',sourceKey='',inputError='',linkedTable=null,lastMode=node.mode,notice='';
  let highlightedNode=null,highlightedRecord='',releaseRowHighlight=null;
  function clearRowHighlight(){releaseRowHighlight?.();releaseRowHighlight=null;highlightedNode=null;highlightedRecord='';}
  function syncRowHighlight(){
@@ -87,7 +87,6 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
  let priceStamp='',priceSequence=0;
  const run=button('运行',()=>runTask(),true);actions.append(run);
  const status=element('div',root,'video-task-status');status.setAttribute('role','status');
- const results=element('div',root,'video-task-results');results.setAttribute('aria-label','当前任务生成结果与历史结果');
  const side=createTextSide({root}),dialogs=new Set();
  const getTable=()=>state.table,current=()=>state.table.records.find(r=>r.id===state.currentId),field=()=>state.table.fields.find(f=>f.id===state.fieldId);
  const config=()=>rowGenerationConfig(current(),state.fieldId,field()?.generation);
@@ -109,8 +108,6 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
    }
    for(const asset of videoTaskResultPreviews(row.values[state.fieldId]||[],saved,row.meta?.generationPreviewAfter?.[state.fieldId])){
     element('small',section,'',asset.provenance?.requestId?`结果对应请求：${asset.provenance.requestId}`:'保留结果（未记录请求身份）');
-    const media=element(asset.kind==='video'?'video':'img',section);media.src=asset.url;media.setAttribute('aria-label',asset.name||'历史结果');
-    if(asset.kind==='video'){media.controls=true;media.preload='metadata';dialog.addEventListener('close',()=>{media.pause();media.removeAttribute('src');media.load();},{once:true});}
    }
   }
   dialog.append(button('关闭',()=>dialog.close()));
@@ -262,7 +259,7 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
      const scope=next.sourceScope;for(const key of Object.keys(next))delete next[key];Object.assign(next,empty,{sourceScope:scope});
     }else for(const name of detachedInputs)clearLinkedTaskInput(next,name);
    },{group:'input-disconnect'});
-   resultsStamp='';generation.refresh();
+   generation.refresh();
   }
   let linked=null;
   inputError='';
@@ -354,7 +351,7 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
     }
     if(next.table.records.some(r=>r.id===state.currentId))next.currentId=state.currentId;
    }
-   binding?.finish();delete prompt.dataset.inlineEditing;generation.invalidate();if(nativeDocument)nativeDocument.replace({...next,sourceScope:state.sourceScope});else{history?.begin();try{state=next;persist();}finally{history?.end();}}promptStamp='';resultsStamp='';notice='';generation.refresh();schedule();
+   binding?.finish();delete prompt.dataset.inlineEditing;generation.invalidate();if(nativeDocument)nativeDocument.replace({...next,sourceScope:state.sourceScope});else{history?.begin();try{state=next;persist();}finally{history?.end();}}promptStamp='';notice='';generation.refresh();schedule();
    }catch(error){inputError=error.message;notify(error.message);}
  }
  const thumbnails=new IntersectionObserver(entries=>{for(const {target,isIntersecting} of entries)if(isIntersecting){thumbnails.unobserve(target);target.src=target.dataset.thumbnailSrc;delete target.dataset.thumbnailSrc;}});
@@ -409,21 +406,6 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
    const media=asset.kind==='video'?videoThumb(asset,thumb):mediaThumb(asset,thumb);if(asset.kind==='video'){media.onloadedmetadata=null;if(asset.poster||asset.thumbnailUrl)media.poster=asset.poster||asset.thumbnailUrl;}
    materialPreviews.push(bindMaterialThumbnail(thumb,media,index,{cell:materials,remove:removeMaterial,previewAbove:true}));
    materialLabels.push({asset,index,badge:thumb.querySelector('.dae-table-material-index')});
-   const openPreview=()=>{const dialog=editor.openDialog(asset.name||'参考素材'),preview=element(asset.kind==='video'?'video':'img',dialog);preview.src=asset.url;if(asset.kind==='video'){preview.controls=true;preview.preload='metadata';dialog.addEventListener('close',()=>{preview.pause();preview.removeAttribute('src');preview.load();},{once:true});}const remove=button('移除素材',()=>{removeMaterial();dialog.close();});remove.disabled=active(current())||generation.submitting||!!node.mode;dialog.append(remove,button('关闭',()=>dialog.close()));};
-   const face=thumb.querySelector('.dae-table-material-face');
-   // A removal can reflow the strip before the second click lands.
-   const hitsThumbnail=target=>target===thumb||face.contains(target);
-   let imageClickCount=0;
-   thumb.onclick=event=>{
-    imageClickCount=hitsThumbnail(event.target)&&(event.detail===1||event.detail===2&&imageClickCount===1)?event.detail:0;
-   };
-   thumb.ondblclick=event=>{
-    const fromHoverPreview=event.target===thumb&&event.detail===0;
-    const fromThumbnail=imageClickCount===2&&hitsThumbnail(event.target);
-    imageClickCount=0;
-    if(fromHoverPreview||fromThumbnail)openPreview();
-   };
-   thumb.onkeydown=event=>{if(event.target===thumb&&event.key==='Enter'){event.preventDefault();openPreview();}};
   }
  }
  function render(){
@@ -459,8 +441,6 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
   const recoveryBlocked=receipt?.phase==='needs_recovery'&&receipt?.recovery?.available===false;
   run.disabled=!row||!!node.mode||generation.submitting||changingType||!!inputError&&!busy||recoveryBlocked;
   if(recoveryBlocked)run.title=receipt.recovery.message||generationErrorText(receipt.recovery.reason);
-  const output=videoTaskResultPreviews(row?.values[state.fieldId]||[],receipt,row?.meta?.generationPreviewAfter?.[state.fieldId]).filter(asset=>!outputNodes?.owns(asset.provenance?.requestId)),stamp=JSON.stringify([row?.id,output]);
-  if(resultsStamp!==stamp){resultsStamp=stamp;releaseThumbnails(results);results.replaceChildren();if(output.length){const open=button('查看结果（'+output.length+'）',()=>{const dialog=editor.openDialog('生成结果');for(const asset of output){const media=element(asset.kind==='image'?'img':'video',dialog);media.src=asset.url;media.style.cssText='display:block;max-width:100%;max-height:65vh;object-fit:contain';media.setAttribute('aria-label',asset.name||'生成结果');const select=button('选择此结果',()=>{for(const control of dialog.querySelectorAll('[data-result-choice]'))control.setAttribute('aria-pressed',String(control===select));results.dataset.selectedAsset=asset.assetId||asset.id||asset.url;});select.dataset.resultChoice='true';select.setAttribute('aria-pressed',String(results.dataset.selectedAsset===(asset.assetId||asset.id||asset.url)));dialog.append(select);if(asset.kind==='video'){media.controls=true;media.preload='metadata';dialog.addEventListener('close',()=>{media.pause();media.removeAttribute('src');media.load();},{once:true});}}dialog.append(button('关闭',()=>dialog.close()));});results.append(open);}results.hidden=!output.length;}
 
   status.textContent=inputError||notice||(receipt&&(receipt.phase!=='complete'||receipt.error)?(phases[receipt.phase]||receipt.phase)+(receipt.error?' · '+generationErrorText(receipt.error):''):'')+(recoveryBlocked?' · '+(receipt.recovery.message||generationErrorText(receipt.recovery.reason)):'');status.hidden=!status.textContent;
  }
@@ -495,7 +475,7 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
   if(disposed||!isDocumentReady())return;
   if(!fixedKind&&['视频生成','DAELAB · 视频生成'].includes(node.title))node.title='生成节点';
   const before=lastStored,previousError=inputError,previousSource=sourceKey;
-  if(data.value&&data.value!==lastStored){try{const next=JSON.parse(data.value);generation.invalidate();nativeDocument?.invalidate();binding?.dispose();binding=null;delete prompt.dataset.inlineEditing;state=next;lastStored=data.value;promptStamp='';resultsStamp='';}catch(error){notify(error.message);return;}}
+  if(data.value&&data.value!==lastStored){try{const next=JSON.parse(data.value);generation.invalidate();nativeDocument?.invalidate();binding?.dispose();binding=null;delete prompt.dataset.inlineEditing;state=next;lastStored=data.value;promptStamp='';}catch(error){notify(error.message);return;}}
   syncSource();syncRowHighlight();if(lastMode!==node.mode){lastMode=node.mode;generation.close();materials.dataset.selected=String(!node.mode);materials.dispatchEvent(new Event('dae-cell-selection-change'));for(const video of root.querySelectorAll('video'))video.pause();}
   if(before!==lastStored||previousError!==inputError||previousSource!==sourceKey||root.dataset.mode!==String(node.mode)){root.dataset.mode=String(node.mode);schedule();}
  }
