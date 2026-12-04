@@ -410,7 +410,20 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
    materialPreviews.push(bindMaterialThumbnail(thumb,media,index,{cell:materials,remove:removeMaterial,previewAbove:true}));
    materialLabels.push({asset,index,badge:thumb.querySelector('.dae-table-material-index')});
    const openPreview=()=>{const dialog=editor.openDialog(asset.name||'参考素材'),preview=element(asset.kind==='video'?'video':'img',dialog);preview.src=asset.url;if(asset.kind==='video'){preview.controls=true;preview.preload='metadata';dialog.addEventListener('close',()=>{preview.pause();preview.removeAttribute('src');preview.load();},{once:true});}const remove=button('移除素材',()=>{removeMaterial();dialog.close();});remove.disabled=active(current())||generation.submitting||!!node.mode;dialog.append(remove,button('关闭',()=>dialog.close()));};
-   thumb.ondblclick=openPreview;thumb.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();openPreview();}};
+   const face=thumb.querySelector('.dae-table-material-face');
+   // A removal can reflow the strip before the second click lands.
+   const hitsThumbnail=target=>target===thumb||face.contains(target);
+   let imageClickCount=0;
+   thumb.onclick=event=>{
+    imageClickCount=hitsThumbnail(event.target)&&(event.detail===1||event.detail===2&&imageClickCount===1)?event.detail:0;
+   };
+   thumb.ondblclick=event=>{
+    const fromHoverPreview=event.target===thumb&&event.detail===0;
+    const fromThumbnail=imageClickCount===2&&hitsThumbnail(event.target);
+    imageClickCount=0;
+    if(fromHoverPreview||fromThumbnail)openPreview();
+   };
+   thumb.onkeydown=event=>{if(event.target===thumb&&event.key==='Enter'){event.preventDefault();openPreview();}};
   }
  }
  function render(){
