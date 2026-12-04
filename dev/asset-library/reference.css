@@ -1,0 +1,12 @@
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#131414;color:#e8e9eb;font:14px/1.5 var(--dae-font-family,Arial,sans-serif)}button,input{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid #aebbf8;outline-offset:3px}button[hidden],[hidden]{display:none!important}
+.reference-stage{position:fixed;inset:0;background:radial-gradient(#3a3c3d 1px,transparent 1px) 0 0/24px 24px;overflow:hidden}.canvas-header{display:flex;align-items:center;gap:26px;padding:23px 32px;background:#171818de;border-bottom:1px solid #ffffff09;letter-spacing:.02em}.canvas-header>span{color:#767c80;font-size:12px}.canvas-header .reference-pill{margin-left:auto;color:#bbc6ed;background:#252a38;padding:4px 10px;border-radius:20px}.canvas-copy{position:absolute;left:7%;top:17%;color:#747b80}.canvas-copy>span{font-size:11px;letter-spacing:.2em}.canvas-copy h1{font-size:32px;font-weight:500;color:#b3b9bc;margin:12px 0}.canvas-copy p{font-size:13px;color:#6b7377}
+.reference-stage .dae-library-drawer{inset:auto;left:50%;bottom:82px;transform:translateX(-50%);width:min(960px,calc(100vw - 48px));height:min(720px,calc(100vh - 128px));max-height:none;border-radius:18px;background:#1b1c1d;border-color:#3d4043;box-shadow:0 28px 100px #0008;display:flex}
+.reference-stage .dae-library-header{height:66px;flex:none;padding:18px 24px;border-bottom:1px solid #34373a;gap:10px}.dae-library-header strong{font-size:18px;font-weight:600}.dae-library-header>.dae-library-muted{font-size:12px;margin-left:2px;color:#7f888e}.reference-stage .dae-library-overlay button{font:400 13px/1.4 var(--dae-font-family,Arial,sans-serif);color:#d9dfe2}.reference-stage .dae-library-overlay .dae-creative-icon{display:block;width:18px;height:18px;flex:none;background:currentColor;mask:var(--dae-icon) center/contain no-repeat}
+.reference-stage .dae-library-drawer[hidden]{display:none}
+.reference-status{position:fixed;right:30px;bottom:26px;padding:8px 12px;background:#1c252b;border-radius:8px}
+@media(max-width:760px){
+    .canvas-header{padding:15px 18px}
+    .canvas-header>span:not(.reference-pill),.canvas-copy{display:none}
+    .reference-stage .dae-library-drawer{width:calc(100vw - 24px);height:calc(100vh - 105px);bottom:68px}
+}
+.reference-stage[data-asset-library=true]{left:0}
