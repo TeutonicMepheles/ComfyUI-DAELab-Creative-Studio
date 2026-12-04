@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "2c3df8c5cd24dcb39f0ad2ff745dff5bf9eb7906cba4d282c5d9c375420f967b",
+  "sourceFingerprint": "bbcc080c7366d9e9461363f26b93986659327fac1afb9ab16a238ddf36b85a4e",
   "files": [
     {
       "path": "AGENTS.md",
@@ -596,7 +596,7 @@
     },
     {
       "path": "features/generation/video_tasks_panel.mjs",
-      "sha256": "d3a93ac4afae96f90f7265526e32fd8ad4e2956a1408017a13ee4fb0d8df79f4"
+      "sha256": "49255f6c409f778e73a15591b8bf7d5829430dc721e65191b70249ba419588cb"
     },
     {
       "path": "features/groups/AGENTS.md",
@@ -1220,7 +1220,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "2a82d6a478d6455d53eb04c98a5dbe7fe4efbc3efe826f8924a1fb1eeec4f862"
+      "sha256": "9dcca75d84dfecfba4184d071f26659d402bd5a253e471c992413c75bb13e4d2"
     },
     {
       "path": "integrations/comfyui/media_exports.js",
@@ -1284,7 +1284,7 @@
     },
     {
       "path": "ui/material_thumbnail.mjs",
-      "sha256": "b04b267de253e07bb5b300ea0af2f904874e00d5a1ec594e7cdf839858cd9e06"
+      "sha256": "563b70319215f12f6910850c60c5865a072edea3c8480ae2d35812ebf63d01a2"
     },
     {
       "path": "ui/reference_menu.mjs",
