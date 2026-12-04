@@ -83,7 +83,11 @@ export function bindMaterialThumbnail(item,media,index,{cell,remove,bindDrag,pre
             const forwarded=new WheelEvent('wheel',{bubbles:true,cancelable:true,composed:true,clientX:e.clientX,clientY:e.clientY,deltaX:e.deltaX,deltaY:e.deltaY,deltaZ:e.deltaZ,deltaMode:e.deltaMode,ctrlKey:true,shiftKey:e.shiftKey,altKey:e.altKey,metaKey:e.metaKey});
             zooming=true;hold();if(!item.dispatchEvent(forwarded)){e.preventDefault();e.stopPropagation();scheduleLayout();}
         },{passive:false});
-        overlay.addEventListener('dblclick',e=>{e.preventDefault();e.stopPropagation();restore();item.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));},true);
+        let previewClickCount=0;
+        if(previewAbove)overlay.addEventListener('click',e=>{
+            previewClickCount=e.detail===1||e.detail===2&&previewClickCount===1?e.detail:0;
+        });
+        overlay.addEventListener('dblclick',e=>{e.preventDefault();e.stopPropagation();if(previewAbove&&previewClickCount!==2)return;restore();item.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));},true);
         if(video){media.controls=true;media.muted=false;}
         const previewFace=keepThumbnail?face.cloneNode(true):face;
         if(keepThumbnail)previewFace.querySelector('img').loading='eager';
@@ -155,7 +159,7 @@ export function bindMaterialThumbnail(item,media,index,{cell,remove,bindDrag,pre
     function endDrag(){restore();}
     const key=e=>{if(remove&&(e.key==='Delete'||e.key==='Backspace')){e.preventDefault();e.stopPropagation();restore();remove();}};
     let removeButton=null;
-    if(remove){item.setAttribute('aria-keyshortcuts','Delete Backspace');removeButton=el('button','dae-table-material-remove','×');removeButton.type='button';removeButton.setAttribute('aria-label','删除这张素材');removeButton.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();});removeButton.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();restore(false);remove();});item.append(removeButton);}
+    if(remove){item.setAttribute('aria-keyshortcuts','Delete Backspace');removeButton=el('button','dae-table-material-remove','×');removeButton.type='button';removeButton.setAttribute('aria-label','删除这张素材');removeButton.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();});removeButton.addEventListener('dblclick',stopCanvasPropagation);removeButton.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(previewAbove&&e.detail>1)return;restore(false);remove();});item.append(removeButton);}
 
     cell.addEventListener('dae-cell-selection-change',selectionChanged);selectionChanged();
     item.addEventListener('pointerleave',leave);item.addEventListener('click',select);item.addEventListener('keydown',key);
