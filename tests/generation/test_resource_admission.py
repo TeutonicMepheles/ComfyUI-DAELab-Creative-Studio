@@ -99,31 +99,31 @@ class LedgerCapacityTests(unittest.IsolatedAsyncioTestCase):
         await self.service.wait_idle()
         self.temp.cleanup()
 
-    async def test_unknown_retains_restart_capacity_until_confirmed_terminal_recovery(self):
+    async def test_unknown_releases_capacity_and_recovery_never_resubmits(self):
         self.fake.error = SubmissionUncertain()
         await self.service.submit([fixtures.GenerationTests.item('unknown')]); await self.service.wait_idle()
-        self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 1)
+        self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 0)
         restarted_gate = ResourceAdmission(limits=self.core.resources.limits, jobs=self.core.jobs)
         restarted = GenerationService(self.core.jobs, self.core.assets, providers={self.fake.id: self.fake},
                                       resources=restarted_gate, poll_interval=0)
         self.fake.error = None
         await restarted.submit([fixtures.GenerationTests.item('next')])
-        await until(lambda: restarted_gate.snapshot()['resources']['cloud']['queued'] == 1)
-        self.assertEqual(self.fake.creates, ['unknown'])
+        await asyncio.wait_for(restarted.wait_idle(), 5)
+        self.assertEqual(self.fake.creates, ['unknown', 'next'])
         self.fake.query_error = True
         with self.assertRaises(ProviderUnavailable): await restarted.recover('unknown')
-        self.assertEqual(restarted_gate.snapshot()['resources']['cloud']['retained'], 1)
+        self.assertEqual(restarted_gate.snapshot()['resources']['cloud']['retained'], 0)
         self.fake.query_error = False
         await restarted.recover('unknown'); await restarted.wait_idle()
         self.assertEqual(self.fake.creates, ['unknown', 'next'])
         self.assertEqual(restarted_gate.snapshot()['resources']['cloud']['active'], 0)
         self.assertEqual(self.core.jobs.get('unknown')['attempt'], 1)
 
-    async def test_unconfirmed_remote_cancel_cannot_release_capacity(self):
+    async def test_unconfirmed_remote_cancel_preserves_identity_without_holding_capacity(self):
         self.fake.error = SubmissionUncertain(task_id='native-unknown')
         await self.service.submit([fixtures.GenerationTests.item('unknown')]); await self.service.wait_idle()
         await self.service.cancel('unknown')
-        self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 1)
+        self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 0)
         self.assertEqual(self.fake.cancels, ['native-unknown'])
 
     async def test_dispatch_database_calls_are_off_loop_and_slow_read_does_not_stop_heartbeat(self):
@@ -229,7 +229,7 @@ class LedgerCapacityTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel(); await asyncio.sleep(.02)
                 self.assertFalse(task.done(), 'HTTP cancellation must wait for its non-cancellable receipt writer')
                 self.assertFalse(finished.is_set())
-                self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 1)
+                self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 0)
             finally:
                 resume.set()
                 try: await task
@@ -258,7 +258,7 @@ class LedgerCapacityTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel(); await asyncio.sleep(.01)
                 task.cancel(); await asyncio.sleep(.01)
                 self.assertFalse(task.done())
-                self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 1)
+                self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 0)
             finally:
                 resume.set()
                 try: await task
@@ -314,7 +314,7 @@ class LedgerCapacityTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(e['event_type'] == 'cancel_confirmed' for e in self.core.jobs.events('winner')))
         self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['active'], 0)
 
-    async def test_repeated_confirmation_contention_retains_original_fact_and_capacity(self):
+    async def test_repeated_confirmation_contention_retains_original_fact(self):
         self.fake.error = SubmissionUncertain(task_id='native-contention')
         await self.service.submit([fixtures.GenerationTests.item('contention')]); await self.service.wait_idle()
         async def confirmed(*args): return True
@@ -331,12 +331,12 @@ class LedgerCapacityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(calls), 8)
         self.assertEqual(result['state'], 'unknown')
         self.assertTrue(result['cancel_requested'])
-        self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 1)
+        self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 0)
         self.assertEqual(self.fake.creates, ['contention'])
         with self.assertRaises(Conflict):
             await asyncio.to_thread(self.service._confirm_cancelled, 'contention', provider_id='foreign', task_id='native-contention', confirmation='provider_cancelled')
 
-    async def test_restart_snapshot_cannot_lose_nonterminal_recovery_between_state_scans(self):
+    async def test_restart_scan_preserves_recovered_job_without_restoring_cloud_capacity(self):
         self.fake.error = SubmissionUncertain(task_id='native-moving')
         await self.service.submit([fixtures.GenerationTests.item('moving')]); await self.service.wait_idle()
         gate = ResourceAdmission(limits=self.core.resources.limits, jobs=self.core.jobs)
@@ -358,8 +358,8 @@ class LedgerCapacityTests(unittest.IsolatedAsyncioTestCase):
             finally: continue_scan.set()
             await loading
         self.assertEqual(self.core.jobs.get('moving')['state'], 'running')
-        self.assertEqual(gate.snapshot()['resources']['cloud']['retained'], 1)
-        self.assertEqual(gate.snapshot()['resources']['cloud']['active'], 1)
+        self.assertEqual(gate.snapshot()['resources']['cloud']['retained'], 0)
+        self.assertEqual(gate.snapshot()['resources']['cloud']['active'], 0)
         self.assertEqual(self.fake.creates, ['moving'])
 
     async def test_resource_reservation_read_is_single_select_and_never_reconciles_facts(self):

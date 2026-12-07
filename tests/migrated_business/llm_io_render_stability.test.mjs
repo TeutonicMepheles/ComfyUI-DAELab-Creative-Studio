@@ -270,6 +270,27 @@ function recoverySetup(t,id){
  a.upstream.snapshot={version:1,rows:[{id:'row-A',text:'原文甲',image:{kind:'image',filename:'a.png',future:{referenceId:'keep-A'}}},{id:'row-B',text:'原文乙'}]};a.release.sync();
  const recover=a.root.children.find(child=>child.textContent==='恢复原结果');return {a,env,recover};
 }
+test('a failed row does not block later rows and retry reuses successful rows',async t=>{
+ const {a}=recoverySetup(t,61),jobs=[],calls=[];
+ t.after(bindBusinessService('generation',{request:async()=>Response.json({jobs,nextOffset:null})}));
+ t.after(bindBusinessService('optimization',{request:async(_action,options)=>{
+  const input=JSON.parse(options.body),index=input.sourceScope.rowIndex;
+  const failed=index===0&&!calls.length;
+  calls.push(index);
+  const text=index===0?'结果甲':'结果乙';
+  const report={requestId:input.requestId,source:input.sourceScope,inputFingerprint:'a'.repeat(64),
+    state:failed?'failed':'succeeded',result:text,receipt:{kind:'text',text}};
+  jobs.push(report);
+  return failed?Response.json({error:'行校验失败'},{status:409}):Response.json(report);
+ }}));
+ await a.run.emit('click');
+ assert.deepEqual(calls,[0,1]);
+ assert.match(a.status.textContent,/第 1 行/);
+ await a.run.emit('click');
+ assert.deepEqual(calls,[0,1,0]);
+ assert.deepEqual(a.state().appliedIO.rows.map(row=>row.result),['结果甲','结果乙']);
+});
+
 test('read-only ledger recovery restores the original ordered group through one native output transaction and undo/redo',async t=>{
  const {a,recover}=recoverySetup(t,82),digest=await generationInputDigest(slotSignature(a.node));let queries=0,submits=0;
  t.after(bindBusinessService('optimization',{request(){submits++;throw new Error('recovery never submits');}}));

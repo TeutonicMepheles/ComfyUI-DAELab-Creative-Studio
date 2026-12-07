@@ -1,4 +1,5 @@
 """Owned text output node records completion from generated token IDs."""
+from ....providers.native_27b import QWEN_27B_REWRITE_LIMIT
 from ....providers.native_text import final_text
 
 
@@ -20,6 +21,19 @@ class _RecordingClip:
         return self.raw
 
 
+def _with_qwen_attention_fallback(clip):
+    # Native Qwen decode can pass non-contiguous query tensors to the CUDA
+    # Flash Attention kernel. Select PyTorch attention on this CLIP clone.
+    from comfy.ldm.modules.attention import attention_pytorch
+
+    clip = clip.clone()
+    for name, module in clip.cond_stage_model.named_modules():
+        if name.endswith('.self_attn.comfy_attention'):
+            clip.patcher.add_object_patch(f'{name}.method', 'pytorch')
+            clip.patcher.add_object_patch(f'{name}.function', attention_pytorch)
+    return clip
+
+
 class NativeText:
     CATEGORY = 'DAELAB/internal'
     FUNCTION = 'execute'
@@ -29,7 +43,7 @@ class NativeText:
     @classmethod
     def INPUT_TYPES(cls):
         return {'required': {'clip': ('CLIP',), 'prompt': ('STRING', {'multiline': True}),
-                             'max_length': ('INT', {'default': 2048, 'min': 1, 'max': 2048})},
+                             'max_length': ('INT', {'default': 2048, 'min': 1, 'max': QWEN_27B_REWRITE_LIMIT})},
                 'optional': {'image': ('IMAGE',), 'profile': (['pe', 'qwen27b'], {'default': 'pe'})}}
 
     @classmethod
@@ -41,6 +55,8 @@ class NativeText:
         if profile not in ('pe', 'qwen27b') or profile == 'qwen27b' and image is not None:
             raise ValueError('Unsupported native text profile or reference input.')
         from comfy_extras.nodes_textgen import TextGenerate
+        if profile == 'qwen27b':
+            clip = _with_qwen_attention_fallback(clip)
         recording = _RecordingClip(clip)
         output = TextGenerate.execute(recording, prompt, max_length, {'sampling_mode': 'off'},
                                       image=image, thinking=False, use_default_template=True,

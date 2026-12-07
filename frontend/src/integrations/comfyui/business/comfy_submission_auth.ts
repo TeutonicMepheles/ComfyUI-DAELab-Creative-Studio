@@ -64,6 +64,9 @@ export async function comfySubmissionOptions(host: HostStore, options: RequestIn
   if (!comfyJobs?.length) return options;
   const usePartnerToken = comfyJobs.every(job => job.input?.config?.kind === 'video');
   const { token, key } = await comfyAccountAuth(host, false, usePartnerToken);
+  if (!token && !key && comfyJobs.some(job => job.input?.config?.kind === 'video')) {
+    throw new Error('请登录 ComfyUI 后重试视频生成，或配置 API Key 后重试');
+  }
   const headers = new Headers(options.headers);
   headers.delete('X-DAELAB-Comfy-Token');
   headers.delete('X-DAELAB-Comfy-Key');

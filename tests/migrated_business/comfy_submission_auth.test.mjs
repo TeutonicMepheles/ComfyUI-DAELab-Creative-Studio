@@ -91,3 +91,14 @@ test('Desktop video submission prefers the current workspace partner token and p
  };
  await assert.rejects(headers(),/账户或工作区已切换/);
 });
+
+test('cloud video without current credentials is rejected before submission', async () => {
+ const {host, auth, keys} = fixture();
+ const request = options();
+ request.body = JSON.stringify({jobs: [{input: {config: {provider: 'comfy', kind: 'video'}}}]});
+ auth.getWorkspaceAuthToken = async () => undefined;
+ await assert.rejects(comfySubmissionOptions(host, request), /请登录 ComfyUI 后重试视频生成/);
+ keys.getApiKey = () => 'synthetic-key';
+ const result = await comfySubmissionOptions(host, request);
+ assert.equal(result.headers.get('X-DAELAB-Comfy-Key'), 'synthetic-key');
+});

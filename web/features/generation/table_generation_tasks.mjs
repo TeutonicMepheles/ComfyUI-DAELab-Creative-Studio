@@ -179,9 +179,30 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
   }finally{editor.releaseAsync(ticket);}
  }
  async function resume(fieldId){const states=getTable().records.map(row=>stateFor(row,fieldId)).filter(state=>state?.phase==='paused'&&['pending','cancelled'].includes(state.state)&&state.controlIntent==='pause');return states.length?control('continue',states):generate(fieldId,null,true);}
+ async function pollTaskIds(ids,captured){
+  try{
+   const response=await request('status',{requestIds:ids});
+   if(alive&&captured===epoch)ingest(response);
+  }catch(error){
+   if(error.status!==404||error.code!=='record_not_found')throw error;
+   if(!alive||captured!==epoch)return;
+   if(ids.length>1){
+    const middle=Math.floor(ids.length/2);
+    await pollTaskIds(ids.slice(0,middle),captured);
+    if(alive&&captured===epoch)await pollTaskIds(ids.slice(middle),captured);
+    return;
+   }
+   const id=ids[0],ref=allReferences().find(item=>item.requestId===id);
+   if(!ref)return;
+   const message='未查到原请求。确认放弃后，可封存原请求再重新生成。';
+   missingRequests.add(id);
+   localErrors.set(id,message);
+   onReports([{...ref,phase:'needs_recovery',error:message}]);
+  }
+ }
  async function poll(whileSubmitting=false){
   if(!alive||submitting&&!whileSubmitting)return;if(polling){if(whileSubmitting)throw new Error('任务查询尚未完成，请稍后重试');return;}const captured=epoch;let refs=allReferences();polling=true;
-  try{const stable=identity();if(stable){let offset=0;do{const response=await request('status',{source:{documentId:stable.documentId,tableId:stable.tableId,nodeId:stable.nodeId},limit:500,offset});if(!alive||captured!==epoch)return;for(const report of response.jobs||[])if(report.source?.documentId===stable.documentId&&report.source.tableId===stable.tableId&&report.source.nodeId===stable.nodeId&&/^[a-f0-9]{64}$/.test(report.source.inputDigest||'')){const ref={requestId:report.requestId,inputDigest:report.source.inputDigest,source:report.source,model:report.source.model};discovered.set(ref.requestId,ref);const key=targetKey(ref.source.recordId,ref.source.fieldId),bucket=discoveredByTarget.get(key)||new Map();bucket.set(ref.requestId,ref);discoveredByTarget.set(key,bucket);session.watch(ref);}ingest(response);offset=response.nextOffset;}while(Number.isSafeInteger(offset)&&offset>0);}refs=allReferences();for(const ref of refs)session.watch(ref);const ids=[...new Set(refs.map(ref=>ref.requestId))];for(let offset=0;offset<ids.length;offset+=500){const response=await request('status',{requestIds:ids.slice(offset,offset+500)});if(!alive||captured!==epoch)return;ingest(response);}}
+  try{const stable=identity();if(stable){let offset=0;do{const response=await request('status',{source:{documentId:stable.documentId,tableId:stable.tableId,nodeId:stable.nodeId},limit:500,offset});if(!alive||captured!==epoch)return;for(const report of response.jobs||[])if(report.source?.documentId===stable.documentId&&report.source.tableId===stable.tableId&&report.source.nodeId===stable.nodeId&&/^[a-f0-9]{64}$/.test(report.source.inputDigest||'')){const ref={requestId:report.requestId,inputDigest:report.source.inputDigest,source:report.source,model:report.source.model};discovered.set(ref.requestId,ref);const key=targetKey(ref.source.recordId,ref.source.fieldId),bucket=discoveredByTarget.get(key)||new Map();bucket.set(ref.requestId,ref);discoveredByTarget.set(key,bucket);session.watch(ref);}ingest(response);offset=response.nextOffset;}while(Number.isSafeInteger(offset)&&offset>0);}refs=allReferences();for(const ref of refs)session.watch(ref);const ids=[...new Set(refs.map(ref=>ref.requestId))];for(let offset=0;offset<ids.length;offset+=500){await pollTaskIds(ids.slice(offset,offset+500),captured);if(!alive||captured!==epoch)return;}}
   catch(error){if(whileSubmitting)throw error;if(alive&&captured===epoch){for(const ref of refs)localErrors.set(ref.requestId,'无法同步任务状态：'+error.message);onReports(refs.map(ref=>({...ref,phase:'needs_recovery',error:'无法同步任务状态：'+error.message})));decorate();}}
   finally{polling=false;}
  }

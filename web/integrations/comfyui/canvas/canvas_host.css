@@ -6,3 +6,10 @@ body[data-daelab-creative=true] #graph-canvas{visibility:hidden}
 body[data-daelab-creative=true] [data-testid="minimap-container"]{display:none!important}
 body[data-daelab-creative=true] [data-testid="selection-toolbox"]{display:none!important}
 body[data-daelab-creative=true] [role="toolbar"]:has(> [data-testid="zoom-controls-button"]){display:none!important}
+
+.dae-ui.dae-canvas-queue-tasks{padding:10px 12px;border-block-end:1px solid var(--dae-border);min-height:0;max-height:38dvh;overflow:auto;color:var(--dae-text);font:400 var(--dae-font-body,14px)/1.5 var(--dae-font-family)}
+.dae-canvas-queue-tasks h3{font:500 14px/1.5 var(--dae-font-family);margin:0 0 6px}
+.dae-canvas-queue-tasks ul{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.dae-canvas-queue-tasks li{display:grid;gap:2px;padding:6px 8px;border-radius:var(--dae-radius-button);background:var(--dae-surface-low);overflow-wrap:anywhere}
+.dae-canvas-queue-tasks strong{font-weight:500}
+.dae-canvas-queue-tasks li span{font-size:12px;color:var(--dae-text-muted)}
