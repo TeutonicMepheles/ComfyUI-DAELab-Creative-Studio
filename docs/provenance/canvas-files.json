@@ -224,7 +224,7 @@
       "source": "web/creative_canvas.js",
       "destination": "frontend/src/integrations/comfyui/canvas/creative_canvas.js",
       "sourceSha256": "ce343c31cd8378d4d156e62ce21d9542da6e240576b7949a8bdc8253081b95fe",
-      "destinationSha256": "a48a85df5b8e7f2b369762d55637dc57dcf2b45a7011d04761fd6eba7cdc4442",
+      "destinationSha256": "69ffad405b457a5595db55fa98bb00ebedcacb4757e9274c7659c30bd4427f29",
       "changes": [
         "relocate into owner layer; rewrite relative module/style/resource paths",
         "inject existing host history port at integration assembly boundary",
@@ -1064,7 +1064,7 @@
       "source": "web/creative_canvas.css",
       "destination": "frontend/src/integrations/comfyui/canvas/canvas_host.css",
       "sourceSha256": "a858f0328a4f03c28c98a9d6742cbfc615e4ce1a4db8f50f50b2a3e0bca420ee",
-      "destinationSha256": "5a2e76b48243fa5020a3ae9db248a1c399894a971c6090bb23b9399393566f2c",
+      "destinationSha256": "9b6a5c4c488b62e65318f668151b5e7de212689776664aec47420a844b1fefed",
       "changes": [
         "Extract original host DOM visibility selectors into integration; explicit mapping for native sidebar width.",
         "2026-11-05: synchronize Creative Canvas to the live host main splitter bounds and keep its zoom controls below the existing floating toolbar."
@@ -1314,7 +1314,7 @@
       "source": null,
       "sourceSha256": null,
       "destination": "frontend/src/integrations/comfyui/canvas/canvas_host_bounds.ts",
-      "destinationSha256": "94c2af2faae937ed81c557cb567c2d45e5e0ec04524b38026b555dc3ef174653",
+      "destinationSha256": "e91d6966948db5f508ac6939ea70c3e5e8db550befe43b79224a7afaef167681",
       "changes": [
         "2026-11-05: live host bounds synchronization with observer lifecycle and missing-region recovery."
       ],
