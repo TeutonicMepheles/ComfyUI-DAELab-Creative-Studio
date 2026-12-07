@@ -152,6 +152,8 @@ def routes(service):
             job = jobs[0]
             if job['state'] == 'pending':
                 service._schedule(job['request_id'], service.dispatch(job['request_id']))
+            if payload.get('async') is True:
+                return web.json_response({'requestId': job['request_id']}, status=202)
             worker = service._workers.get(job['request_id'])
             if worker is not None:
                 await asyncio.shield(worker)

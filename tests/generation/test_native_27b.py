@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -58,7 +59,8 @@ class Native27BTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status,200)
             self.assertEqual(captured[-1]['input']['rewrite'],rewrite)
             prepared=provider.build(captured[-1]['input'],[],'rewrite-graph')['graph']['save']['inputs']
-            self.assertEqual(prepared['max_length'],3072)
+            self.assertEqual(prepared['max_length'], 4096)
+            self.assertEqual(NativeText.INPUT_TYPES()['required']['max_length'][1]['max'], 4096)
             self.assertIn('added_details',prepared['prompt'])
 
             data={'entry':'canvas','model':QWEN_27B_MODEL,'mode':'polish','source':'White gift box','instruction':'Keep the subject'}
@@ -90,15 +92,20 @@ class Native27BTests(unittest.IsolatedAsyncioTestCase):
         inputs = {'prompt': 'same text', 'max_length': 1024}
         self.assertNotEqual(NativeText.IS_CHANGED(**inputs), NativeText.IS_CHANGED(**inputs))
 
-    def test_native_27b_disables_only_mtp_and_preserves_pe_defaults(self):
+    def test_native_27b_uses_attention_fallback_and_preserves_pe_defaults(self):
         calls=[]
         class Clip:
             def generate(self,*args,**kwargs):return [1,2,3]
         def execute(clip,prompt,maximum,sampling,**kwargs):
             calls.append(kwargs);clip.generate(None);return SimpleNamespace(result=('Final prompt',''))
-        with patch.dict('sys.modules',{'comfy_extras.nodes_textgen':SimpleNamespace(TextGenerate=SimpleNamespace(execute=execute))}):
-            result=NativeText().execute(Clip(),'official prompt',1024,profile='qwen27b')
+        qwen_clip = Clip()
+        with (
+            patch.dict('sys.modules', {'comfy_extras.nodes_textgen': SimpleNamespace(TextGenerate=SimpleNamespace(execute=execute))}),
+            patch.object(sys.modules[NativeText.__module__], '_with_qwen_attention_fallback', return_value=qwen_clip) as fallback,
+        ):
+            result=NativeText().execute(qwen_clip,'official prompt',1024,profile='qwen27b')
             NativeText().execute(Clip(),'PE prompt',2048)
+        fallback.assert_called_once_with(qwen_clip)
         self.assertEqual(calls[0]['mtp'],'off');self.assertEqual(calls[1]['mtp'],'auto')
         self.assertTrue(calls[0]['use_default_template']);self.assertFalse(calls[0]['thinking'])
         self.assertEqual(result['ui']['creative_studio_text'][0]['template'],'official-qwen-nonthinking')

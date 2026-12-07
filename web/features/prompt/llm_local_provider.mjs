@@ -55,8 +55,29 @@ export async function optimizeRow(row,mode,instruction,{fetcher=businessFetch,mo
         else throw new Error('请先登录 Comfy 账户；GPT 文本生成使用 Comfy 积分');
         auth?.assertCurrent?.();
     }
-    const response=await fetcher('/daelab/prompt-optimization/polish',{method:'POST',headers,body:JSON.stringify({contractVersion:1,requestId,model,mode,purpose,...(rewrite?{rewrite}:{}),source:row.text||'',instruction,imageDataUrl,...(sourceScope?{sourceScope}:{})})});
-    const data=await response.json();
+    const asyncLocal=model==='qwen3.8-27b-w4a8'&&Boolean(sourceScope);
+    let response=await fetcher('/daelab/prompt-optimization/polish',{method:'POST',headers,body:JSON.stringify({contractVersion:1,requestId,model,mode,purpose,...(asyncLocal?{async:true}:{}),...(rewrite?{rewrite}:{}),source:row.text||'',instruction,imageDataUrl,...(sourceScope?{sourceScope}:{})})});
+    let data=await response.json();
+    if(response.status===202){
+        if(data.requestId!==requestId)throw new Error('优化请求身份不一致，结果未应用');
+        const deadline=Date.now()+60*60*1000;
+        while(Date.now()<deadline){
+            await new Promise(resolve=>setTimeout(resolve,1500));
+            response=await fetcher('/daelab/studio/generation/status',{
+                method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({contractVersion:1,requestIds:[requestId]}),
+            });
+            const status=await response.json();
+            if(!response.ok)throw new Error(status.error||'无法查询原优化任务');
+            data=status.jobs?.find(job=>job.requestId===requestId);
+            if(!data)throw new Error('找不到原优化任务');
+            if(['waiting','running'].includes(data.phase))continue;
+            if(data.state!=='succeeded')throw new Error(data.error||'原优化任务未完成，请查看任务记录');
+            data={...data,model,usage:data.receipt?.metadata?.usage};
+            break;
+        }
+        if(data.state!=='succeeded')throw new Error('等待原优化结果超时，请使用恢复原结果');
+    }
     if(!response.ok&&['qwen-image-2.1-pe','qwen3.8-27b-w4a8'].includes(model)&&data.error==='incomplete_text_response')throw new Error('本地模型输出未完成或达到长度上限，结果未应用');
     if(!response.ok)throw new Error(data.error||'模型请求失败，未自动重试');
     if(data.requestId!==requestId||typeof data.result!=='string'||!data.result.trim())throw new Error('返回结果无效，未自动重试');

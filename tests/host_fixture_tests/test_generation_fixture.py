@@ -283,7 +283,7 @@ class ResourceCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.core.jobs.get('waiting')['state'], 'succeeded')
         self.assertEqual(self.core.jobs.get('waiting')['snapshot']['resource'], 'cloud')
 
-    async def test_legacy_fixture_unknown_restores_shared_capacity_without_mutating_facts_or_recreating(self):
+    async def test_legacy_fixture_unknown_keeps_recovery_without_reserving_cloud_capacity(self):
         import copy
         self.arm()
         seed = (await self.fixture.service.prepare_batch([image_job('seed')]))[0]
@@ -296,7 +296,7 @@ class ResourceCompatibilityTests(unittest.IsolatedAsyncioTestCase):
         self.core.jobs.transition('legacy', 'unknown', expected_version=job['version'], event_id='legacy-accepted', provider_task_id=provider._task('legacy'))
         original = self.core.jobs.get('legacy')
         await self.core.resources._ready()
-        self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 1)
+        self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['retained'], 0)
         await self.fixture.service.recover('legacy')
         recovered = self.core.jobs.get('legacy')
         self.assertEqual(recovered['snapshot'], original['snapshot'])

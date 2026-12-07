@@ -2,7 +2,7 @@
 
 All durable facts live in JobLedger. Worker references are lifecycle handles only.
 """
-from ..providers.prompt_rewrite import checked_result
+from ..providers.prompt_rewrite import REWRITE_ERRORS, RewriteResultError, checked_result
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -342,10 +342,8 @@ class GenerationService:
                         raise ProviderUnavailable('Live cloud execution is disabled for this migration.')
                     yield
             finally:
-                if provider.execution_kind != 'local':
-                    # Lost acknowledgements and failed queries do not prove the
-                    # remote execution stopped. Preserve capacity until recovery
-                    # observes a terminal fact, including across service restart.
+                if provider.execution_kind != 'local' and provider.resource != 'cloud':
+                    # Preserve non-cloud execution ownership until recovery settles it.
                     permit.retain()
                     await complete_blocking(self._settle_permit, permit, request_id)
 
@@ -489,6 +487,9 @@ class GenerationService:
             return self._transition(current, 'succeeded', result=receipt)
         try:
             return await complete_blocking(finish)
+        except RewriteResultError as error:
+            code = error.code if job['provider'] == 'comfy-gpt-text' else 'result_unverified'
+            return await complete_blocking(self._transition, await complete_blocking(self.jobs.get, job['request_id']), 'failed', error_code=code)
         except InvalidInput:
             state = 'failed' if job['snapshot']['input'].get('rewrite') is not None else 'needs_recovery'
             return (await complete_blocking(self._transition, (await complete_blocking(self.jobs.get, job['request_id'])), state, error_code='result_unverified'))
@@ -710,7 +711,7 @@ class GenerationService:
         job = self.jobs.get(request_id)
         phases = {'pending': 'waiting', 'submitting': 'running', 'submitted': 'running', 'running': 'running', 'fetching': 'running', 'succeeded': 'complete', 'cancelled': 'paused', 'unknown': 'needs_recovery'}
         control_intent = job.get('control_intent')
-        result = {'requestId': request_id, 'phase': phases.get(job['state'], job['state']), 'state': job['state'], 'version': job['version'], 'taskId': job['provider_task_id'], 'error': job['error_code'] or '', 'controlIntent': control_intent,
+        result = {'requestId': request_id, 'phase': phases.get(job['state'], job['state']), 'state': job['state'], 'version': job['version'], 'taskId': job['provider_task_id'], 'error': REWRITE_ERRORS.get(job['error_code'], job['error_code'] or ''), 'controlIntent': control_intent,
                   'updatedAt': int(datetime.fromisoformat(job['updated_at']).timestamp() * 1000), 'inputFingerprint': job['fingerprint'], 'source': job['source'],
                   'controls': self._controls(job)}
         result['recovery'] = self._recovery_availability(job)

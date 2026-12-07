@@ -1,5 +1,5 @@
-/** Keep the body-mounted view aligned with the host's live canvas region. */
-export function bindCanvasHostBounds(root, region, toolbar = () => null) {
+/** Keep the creative view aligned with the host's live canvas region. */
+export function bindCanvasHostBounds(root, region, toolbar = () => null, mount = () => null) {
     let frame = 0;
     let target = null;
     let controls = null;
@@ -13,6 +13,9 @@ export function bindCanvasHostBounds(root, region, toolbar = () => null) {
         frame = 0;
         if (disposed)
             return;
+        const layer = mount();
+        if (layer?.isConnected && root.parentElement !== layer)
+            layer.append(root);
         const next = region();
         const nextControls = toolbar();
         if (next !== target || nextControls !== controls) {

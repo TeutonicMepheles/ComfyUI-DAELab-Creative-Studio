@@ -30,6 +30,8 @@ class RewriteTests(unittest.TestCase):
         prompt, metadata = checked_result(self.response('A softly lit cat.', ['Soft light']), self.data('text2image', 'expand'))
         self.assertEqual(prompt, 'A softly lit cat.')
         self.assertEqual(metadata['rewrite']['added_details'], ['Soft light'])
+        raw = self.response('A softly lit cat.', ['Soft light'])
+        self.assertEqual(checked_result(f'```json\n{raw}\n```', self.data('text2image', 'expand')), (prompt, metadata))
 
     def test_alignment_is_deterministic_for_each_mode(self):
         for task, expected in [('text2video', 'integrated_'), ('singleImage2video', 'For the target video'),
@@ -40,6 +42,35 @@ class RewriteTests(unittest.TestCase):
             if task in ('frames2video', 'lastImage2video'): self.assertIn('6.25-second', text)
         for duration in (None, 0, float('nan'), True, 121):
             with self.assertRaises(InvalidInput): options(self.data('frames2video', duration=duration))
+
+    def test_minimax_normalizes_formatted_headings_and_orders_complete_sections(self):
+        data = self.data('reference', 'expand')
+        raw = ('  **SUMMARY：** A cat.\n'
+               '## Subject_Definitions: Cat\n'
+               'retention_analysis: Same cat\n'
+               '  **detailed_description** : [Shot 1] A cat jumps.\n'
+               'non_diegetic_music: N/A\n'
+               'overall_soundscape: N/A')
+        text, _ = checked_result(self.response(raw), data)
+        self.assertEqual(text, 'subject_definitions: Cat\nsummary: A cat.\n'
+                               'retention_analysis: Same cat\n'
+                               'detailed_description: [Shot 1] A cat jumps.\n'
+                               'overall_soundscape: N/A\nnon_diegetic_music: N/A')
+        for invalid in (raw.replace('overall_soundscape', 'summary'), raw.replace('[Shot 1] ', '')):
+            with self.assertRaises(InvalidInput):
+                checked_result(self.response(invalid), data)
+
+    def test_minimax_assembles_structured_chinese_body_without_parsing_headings(self):
+        data = self.data('reference', 'expand')
+        fields = {'subject_definitions': '小猫', 'summary': '起跳', 'retention_analysis': '保留小猫',
+                  'detailed_description': '[Shot 1] 小猫跳起。\ncamera: 镜头跟随。', 'overall_soundscape': 'N/A',
+                  'non_diegetic_music': 'N/A'}
+        text, _ = checked_result(self.response(fields), data)
+        self.assertIn('detailed_description: [Shot 1] 小猫跳起。', text)
+        self.assertIn('camera: 镜头跟随。', text)
+        del fields['summary']
+        with self.assertRaises(InvalidInput):
+            checked_result(self.response(fields), data)
 
     def test_reference_order_dialogue_and_required_sections_are_checked(self):
         data = self.data('text2image');data['source'] = '⟦DAE_REF_a⟧ and ⟦DAE_REF_b⟧'

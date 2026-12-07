@@ -122,7 +122,7 @@ class SchedulerHTTPTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await driver.run_plan(self.origin, repeats=1, warmup_seconds=0, round_seconds=0)
 
-    async def test_actual_100_jobs_http_resource_caps_queued_cancel_and_retained_recovery(self):
+    async def test_actual_100_jobs_http_resource_caps_queued_cancel_and_original_recovery(self):
         report = await driver.run_plan(self.origin, run_prefix='perf-contract', repeats=1, warmup_seconds=0,
                                        round_seconds=0, timeout_seconds=40, health_interval=.02, regression=True)
         destination = os.environ.get('STUDIO_PERFORMANCE_TEST_EVIDENCE')
@@ -138,7 +138,7 @@ class SchedulerHTTPTests(unittest.IsolatedAsyncioTestCase):
                     'queuedCancellationNoExecution', 'uncertainRecoveryObserved', 'localGpuMutualExclusion',
                     'allResourceClassesProgressed', 'noLeakedObservedResources', 'serviceReconstructionNoCreate',
                     'cloudWithin3', 'transcodeWithin2', 'allClassesQueuedCancellationObserved',
-                    'uncertainCapacityRetainedUntilRecovery', 'transcodeInputsActuallyFrozen',
+                    'uncertainCloudCapacityReleasedBeforeRecovery', 'transcodeInputsActuallyFrozen',
                     'cancellationEvidenceValid', 'runningCancellationConfirmed'):
             with self.subTest(check=key): self.assertTrue(checks[key], round_result['analysis'])
         # Timing remains actual evidence, not a machine-dependent unit-test claim.

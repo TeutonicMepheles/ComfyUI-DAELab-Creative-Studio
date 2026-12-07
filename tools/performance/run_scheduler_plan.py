@@ -190,6 +190,9 @@ def analyze_run(evidence, plan, health, *, cancellation_control=None):
     recovered = {e['requestId'] for e in observations if e['event'] == 'control_recover' and e['beforeState'] in ('unknown', 'needs_recovery')}
     retained = {e['requestId']: e['sequence'] for e in observations if e['event'] == 'lease_scope_exiting' and e.get('retained') and not e.get('released')}
     released = {e['requestId']: e['sequence'] for e in observations if e['event'] == 'lease_released'}
+    cloud_recovered = {key for key in recovered if expected.get(key, {}).get('kind') == 'fake-cloud'}
+    recovered_at = {e['requestId']: e['sequence'] for e in reversed(observations)
+                    if e['event'] == 'control_recover' and e['beforeState'] in ('unknown', 'needs_recovery')}
     resources = evidence.get('resourceSnapshot', {}).get('resources', {})
     success_times = [s['durationMs'] for s in health if s.get('status') == 200]
     busy_times = [s['durationMs'] for s in health if s.get('status') == 200 and s['phase'] == 'busy']
@@ -204,9 +207,10 @@ def analyze_run(evidence, plan, health, *, cancellation_control=None):
         'runningCancellationConfirmed': all(creates[key] == 1 and rows[key].get('attempt') == 1 and rows[key]['state'] == 'cancelled' for key in running_cancels),
         'allClassesQueuedCancellationObserved': all(queued_by_kind.values()),
         'uncertainRecoveryObserved': len(recovered) == 2 and all(creates[key] == 1 for key in recovered),
-        'uncertainCapacityRetainedUntilRecovery': set(retained) == recovered and all(released.get(key, -1) > sequence for key, sequence in retained.items()),
+        'uncertainCloudCapacityReleasedBeforeRecovery': bool(cloud_recovered) and all(
+            key not in retained and 0 <= released.get(key, -1) < recovered_at[key] for key in cloud_recovered),
         'localGpuMutualExclusion': resource_samples > 0 and lease_peak <= 1 and peaks['fake-local'] <= 1,
-        'cloudWithin3': resource_samples > 0 and peaks['fake-cloud'] <= 3 and resource_peaks['cloud'] <= 3,
+        'cloudWithin3': resource_samples > 0 and resource_peaks['cloud'] <= 3,
         'transcodeWithin2': resource_samples > 0 and peaks['fake-transcode'] <= 2 and resource_peaks['transcode'] <= 2,
         'transcodeInputsActuallyFrozen': all(len(j.get('frozenInputHashes', [])) == 1 and len(j['frozenInputHashes'][0]) == 64 for j in jobs if j['kind'] == 'fake-transcode'),
         'allResourceClassesProgressed': all(peaks[k] > 0 and any(j['kind'] == k and j['state'] in ('succeeded', 'failed') for j in jobs) for k in LIMITS),

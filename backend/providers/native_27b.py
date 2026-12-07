@@ -10,6 +10,7 @@ from ..contracts.errors import InvalidInput
 QWEN_27B_MODEL = 'qwen3.8-27b-w4a8'
 QWEN_27B_PROVIDER = 'local-qwen-27b-text'
 QWEN_27B_LIMIT = 1024
+QWEN_27B_REWRITE_LIMIT = 4096
 
 
 def official_nonthinking_prompt(source, instruction, purpose=None, rewrite=None):
@@ -35,7 +36,7 @@ class Native27BProvider(NativeTextProvider):
         rewrite_options(data)
         models = self.inventory.descriptions(['text_encoders'])
         return {'kind': 'text', 'model': self.model, 'models': models,
-                'graph': self._graph(models, official_nonthinking_prompt(source, instruction, data.get('purpose'), data.get('rewrite')), maximum=3072 if data.get('rewrite') else QWEN_27B_LIMIT),
+                'graph': self._graph(models, official_nonthinking_prompt(source, instruction, data.get('purpose'), data.get('rewrite')), maximum=QWEN_27B_REWRITE_LIMIT if data.get('rewrite') else QWEN_27B_LIMIT),
                 'native_task_id': str(uuid.uuid5(uuid.NAMESPACE_URL, 'creative-studio:' + request_id))}
 
     @staticmethod
@@ -46,4 +47,4 @@ class Native27BProvider(NativeTextProvider):
 
     async def capabilities(self, model):
         result = await super().capabilities(model)
-        return {**result, 'maxOutputTokens': QWEN_27B_LIMIT, 'rewriteMaxOutputTokens': 3072, 'modes': ['polish'], 'requiresReference': False}
+        return {**result, 'maxOutputTokens': QWEN_27B_LIMIT, 'rewriteMaxOutputTokens': QWEN_27B_REWRITE_LIMIT, 'modes': ['polish'], 'requiresReference': False}

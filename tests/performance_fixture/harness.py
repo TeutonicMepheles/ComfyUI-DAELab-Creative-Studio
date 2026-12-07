@@ -334,10 +334,12 @@ class SchedulerFixture:
                       'source': {'batchId': run_id, 'documentId': 'performance-fixture', 'operation': 'performance_fixture'}}
                      for key, row in self.items.items()]
             self.record('run_started', plannedCount=len(items))
-            # Independent submissions exercise shared resource contention;
-            # one ordered batch intentionally waits for each preceding job.
-            for item in items:
-                await self.service.submit([item])
+            # Prepare all rows before dispatch starts so the cancellation probe
+            # can observe contention even when a provider drains quickly.
+            jobs = await self.service.prepare_batch(items)
+            for job in jobs:
+                request_id = job['request_id']
+                self.service._schedule(request_id, self.service.dispatch(request_id))
             return {'runId': run_id, 'requestIds': list(self.items), 'uncertainRequestIds': sorted(self.uncertain)}
 
     def require_owned(self, request_id):

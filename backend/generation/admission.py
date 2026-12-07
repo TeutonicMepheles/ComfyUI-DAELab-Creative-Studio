@@ -100,6 +100,10 @@ class ResourceAdmission:
                 if job['provider'] == 'native-video-edit' and job['state'] in {'submitting', 'submitted'}:
                     continue
                 resource = self._resource(job['snapshot'].get('resource', 'cloud' if kind == 'remote' else 'transcode'))
+                # Cloud permits bound live dispatch workers. The ledger preserves
+                # unresolved remote identities independently of process lifetime.
+                if resource == 'cloud':
+                    continue
                 reservations.append((resource, job['request_id']))
             with self._mutex:
                 for resource, request_id in reservations:

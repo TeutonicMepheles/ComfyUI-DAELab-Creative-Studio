@@ -191,20 +191,68 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
             const proposal={version:1,requestId:crypto.randomUUID(),rows:[],mode:state.mode,instruction:state.instruction||'',signature:stamp,provider,complete:false};if(proposalTicket)nativeDocument?.releaseRequest(proposalTicket);proposalTicket=nativeDocument?.beginRequest(proposal.requestId)||null;
             if(!nativeDocument)throw new Error('原生编辑会话尚未就绪，未提交');const identity=ensureIdentity(graph,node),inputDigest=await generationInputDigest(stamp);if(!current())throw new Error('输入或工作流已变化，未提交');
             const existing=await ledgerReports(identity);if(!current())throw new Error('输入或工作流已变化，未提交');
-            if(existing.some(report=>report.source?.operation==='standalone-optimization'&&report.source.inputDigest===inputDigest&&!['succeeded','failed','cancelled'].includes(report.state)))throw new Error('原请求尚未确定，请先恢复原结果；未创建新请求');
+            const matches=existing.filter(report=>report.source?.operation==='standalone-optimization'&&report.source.inputDigest===inputDigest);
+            if(matches.some(report=>!report.source.groupId&&!['succeeded','failed','cancelled'].includes(report.state)))throw new Error('原请求尚未确定，请先恢复原结果');
+            const savedRequests=saved().studioTextRequests;
+            const previousGroup=savedRequests?.inputDigest===inputDigest?savedRequests.groupId:latestOptimizationGroup(matches);
+            const previous=optimizationRows(matches,previousGroup,rows);
+            const applied=saved().appliedIO;
+            const knownComplete=[applied,stagedProposal].some(result=>result?.complete&&result.requestId===previousGroup&&result.signature===stamp);
+            const resuming=Boolean(previousGroup)&&!knownComplete&&!rows.every((_,index)=>verifiedOptimizationRow(previous.get(index)));
+            if(resuming)proposal.requestId=previousGroup;
             if(!node.outputs?.[1]?.links?.length||node.outputs?.[0]?.links?.length)globalThis[Symbol.for('DAELAB.CreativeCanvas.API.v1')]?.getPanelContext?.(root)?.prepareTextOutput?.();
-            const createdAt=Date.now(),requests=rows.map((row,index)=>{const requestId=crypto.randomUUID(),ticket=nativeDocument.beginRequest(requestId,{recordId:String(row.id),fieldId:'instruction'});rowTickets.push(ticket);return {requestId,recordId:String(row.id),sourceScope:{...identity,nodeId:ticket.documentId,workflowSession:ticket.workflowSession,epoch:ticket.epoch,recordId:String(row.id),fieldId:'instruction',inputVersion:ticket.inputVersion,operation:'standalone-optimization',groupId:proposal.requestId,rowIndex:index,rowCount:rows.length,inputDigest,createdAt}};});nativeDocument.edit('记录优化请求',draft=>{draft.studioTextRequests={groupId:proposal.requestId,inputDigest,requests};});
-            if(supported(provider))for(const row of rows){
+            const requests=resuming&&savedRequests?.groupId===previousGroup?[...savedRequests.requests]:[];
+            const failures=[];
+            for(const [index,row] of rows.entries()){
                 if(!current())throw new Error('输入或节点状态已改变，已停止后续提交');
-                message=`${modelLabel(provider)} 处理中 ${proposal.rows.length+1}/${rows.length} · 并发 1`;render();
-                const reference=requests[proposal.rows.length],ticket=rowTickets[proposal.rows.length];
-                const output=await optimizeRow(row,state.mode,processingInstruction(state,row.instruction),{rewrite:rewriteOptions(state),purpose:optimizationPurpose(state),model:provider,requestId:reference.requestId,sourceScope:reference.sourceScope});if(!nativeDocument.canApply(ticket))throw new Error('输入或工作流已变化，结果保留在账本中');
-                if(!current())throw new Error('输入或节点状态已改变，结果未应用');
+                const original=resuming?previous.get(index):null;
+                const attempted=requests.findLast(ref=>ref.sourceScope?.rowIndex===index&&ref.attempted);
+                if(verifiedOptimizationRow(original)&&(!attempted||attempted.requestId===original.requestId)){
+                    proposal.rows.push(optimizationResultRow(row,original));generationTask.completeRow();continue;
+                }
+                if((attempted&&attempted.requestId!==original?.requestId)||(original&&!['failed','cancelled'].includes(original.state))){
+                    failures.push(`第 ${index+1} 行原请求尚未确定，请先恢复原结果`);
+                    continue;
+                }
+                message=`${modelLabel(provider)} 处理第 ${index+1}/${rows.length} 行`;render();
+                const requestId=crypto.randomUUID(),ticket=nativeDocument.beginRequest(requestId,{recordId:String(row.id),fieldId:'instruction'});
+                rowTickets.push(ticket);
+                const sourceScope={...identity,nodeId:ticket.documentId,workflowSession:ticket.workflowSession,epoch:ticket.epoch,recordId:String(row.id),fieldId:'instruction',inputVersion:ticket.inputVersion,operation:'standalone-optimization',groupId:proposal.requestId,rowIndex:index,rowCount:rows.length,inputDigest,createdAt:Date.now()};
+                requests.push({requestId,recordId:String(row.id),sourceScope,attempted:true});
+                nativeDocument.edit('记录优化请求',draft=>{draft.studioTextRequests={groupId:proposal.requestId,inputDigest,requests:[...requests]};});
+                let output;
+                try{
+                    output=await optimizeRow(row,state.mode,processingInstruction(state,row.instruction),{rewrite:config,purpose:optimizationPurpose(state),model:provider,requestId,sourceScope});
+                }catch(error){
+                    failures.push(`第 ${index+1} 行 ${error.message}`);continue;
+                }
+                if(!nativeDocument.canApply(ticket)||!current())throw new Error('输入或工作流已变化，结果保留在账本中');
                 proposal.rows.push(output);generationTask.completeRow();render();
             }
-            if(current()){proposal.complete=true;presentProposal(proposal);generationTask.finish();}
+            if(current()&&failures.length){
+                message=`已完成 ${proposal.rows.length}/${rows.length} · ${failures.join('；')}`;
+                generationTask.fail(message);
+            }else if(current()){proposal.complete=true;presentProposal(proposal);generationTask.finish();}
         }catch(e){message='异常：'+e.message;generationTask.fail(e.message);}finally{for(const ticket of rowTickets)nativeDocument?.releaseRequest(ticket);busy=false;render();}
     });
+    function latestOptimizationGroup(reports){
+        return reports.reduce((latest,report)=>(report.source.createdAt||0)>=(latest?.source.createdAt||0)?report:latest,null)?.source.groupId;
+    }
+    function optimizationRows(reports,groupId,rows){
+        const byRow=new Map();
+        for(const report of reports){
+            const source=report.source,index=source.rowIndex;
+            if(!groupId||source.groupId!==groupId||source.rowCount!==rows.length||source.recordId!==String(rows[index]?.id))continue;
+            if(!byRow.has(index)||(source.createdAt||0)>=(byRow.get(index).source.createdAt||0))byRow.set(index,report);
+        }
+        return byRow;
+    }
+    function verifiedOptimizationRow(report){
+        return report?.state==='succeeded'&&report.receipt?.kind==='text'&&report.receipt.text===report.result;
+    }
+    function optimizationResultRow(row,report){
+        return {...row,result:report.result,requestId:report.requestId,status:'completed',review:report.receipt?.metadata?.rewrite};
+    }
     async function ledgerReports(identity){
         const reports=[];let offset=0;
         do{const response=await businessJson('generation','status',{source:{...identity,nodeId:proposalTicket.documentId},limit:500,offset});reports.push(...response.jobs);offset=response.nextOffset;}while(Number.isSafeInteger(offset)&&offset>0);
@@ -220,10 +268,13 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
             if(!proposal?.complete||proposal.signature!==stamp){
                 const identity=ensureIdentity(graph,node),inputDigest=await generationInputDigest(stamp),reports=await ledgerReports(identity);
                 const matches=reports.filter(report=>report.source?.operation==='standalone-optimization'&&report.source.documentId===identity.documentId&&report.source.tableId===identity.tableId&&report.source.nodeId===proposalTicket.documentId&&report.source.fieldId==='instruction'&&report.source.inputDigest===inputDigest).sort((a,b)=>(a.source.createdAt||0)-(b.source.createdAt||0));
-                const latest=matches.at(-1);if(!latest)throw new Error('当前输入没有可恢复的结果；未提交新任务');
-                const group=matches.filter(report=>report.source.groupId===latest.source.groupId).sort((a,b)=>a.source.rowIndex-b.source.rowIndex);
-                if(group.length!==rows.length||group.some((report,index)=>report.source.rowCount!==rows.length||report.source.rowIndex!==index||report.source.recordId!==String(rows[index].id)||report.state!=='succeeded'||report.receipt?.kind!=='text'||report.receipt.text!==report.result))throw new Error('原任务尚未全部完成；请继续查询原结果，未重新提交');
-                proposal={version:1,requestId:latest.source.groupId,signature:stamp,provider:logicalModel(saved().model),mode:saved().mode,instruction:saved().instruction||'',complete:true,rows:rows.map((row,index)=>({...row,result:group[index].result,requestId:group[index].requestId,status:'completed',review:group[index].receipt?.metadata?.rewrite}))};
+                const savedRequests=saved().studioTextRequests;
+                const groupId=savedRequests?.inputDigest===inputDigest?savedRequests.groupId:latestOptimizationGroup(matches);
+                if(!groupId)throw new Error('当前输入没有可恢复的结果；未提交新任务');
+                const group=optimizationRows(matches,groupId,rows);
+                if(!rows.every((_,index)=>verifiedOptimizationRow(group.get(index))))throw new Error('原任务尚未全部完成；可继续查询原结果或仅重试失败行');
+                proposal={version:1,requestId:groupId,signature:stamp,provider:logicalModel(saved().model),mode:saved().mode,instruction:saved().instruction||'',complete:true,rows:rows.map((row,index)=>optimizationResultRow(row,group.get(index)))};
+
             }
             if(disposed||node.graph!==graph||node.mode||signature()!==stamp||!nativeDocument.canApply(proposalTicket))throw new Error('输入或工作流已变化，原结果只保留在账本');
             presentProposal(snapshotJson(proposal));message=saved().rewriteStrength?'原结果已恢复，请审阅后同意更改':'原结果已恢复并输出；未提交新任务';
