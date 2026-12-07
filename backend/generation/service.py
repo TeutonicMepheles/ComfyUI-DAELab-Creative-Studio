@@ -330,16 +330,27 @@ class GenerationService:
 
     @asynccontextmanager
     async def _lease(self, provider, request_id):
-        async with self.resources.lease(provider.resource, request_id=request_id):
-            if provider.execution_kind == 'local':
-                if self.admission is None:
-                    raise ProviderUnavailable('Shared local GPU admission is not assembled.')
-                async with self.admission.lease(provider.resource):
+        async with self.resources.lease(provider.resource, request_id=request_id) as permit:
+            try:
+                if provider.execution_kind == 'local':
+                    if self.admission is None:
+                        raise ProviderUnavailable('Shared local GPU admission is not assembled.')
+                    async with self.admission.lease(provider.resource):
+                        yield
+                else:
+                    if provider.id not in self.enabled_remote_providers and getattr(provider, 'protocol_only', False) is not True:
+                        raise ProviderUnavailable('Live cloud execution is disabled for this migration.')
                     yield
-            else:
-                if provider.id not in self.enabled_remote_providers and getattr(provider, 'protocol_only', False) is not True:
-                    raise ProviderUnavailable('Live cloud execution is disabled for this migration.')
-                yield
+            finally:
+                if provider.execution_kind != 'local' and provider.resource != 'cloud':
+                    # Preserve non-cloud execution ownership until recovery settles it.
+                    permit.retain()
+                    await complete_blocking(self._settle_permit, permit, request_id)
+
+    def _settle_permit(self, permit, request_id):
+        job = self.jobs.get(request_id)
+        if job['state'] in TERMINAL_STATES or job['attempt'] == 0:
+            permit.release()
 
     async def _release_terminal_capacity(self, request_id):
         # Read and release in the same non-cancellable worker callback: another
