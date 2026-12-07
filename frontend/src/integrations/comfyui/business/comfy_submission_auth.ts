@@ -16,7 +16,11 @@ interface HostStore {
   _p?: { _s: Map<string, unknown> };
 }
 
-export async function comfyAccountAuth(host: HostStore, required = false) {
+interface DesktopAuthBridge {
+  getPartnerNodeToken?(workspaceId: string): Promise<string | null | undefined>;
+}
+
+export async function comfyAccountAuth(host: HostStore, required = false, preferPartnerToken = false) {
   // extensionManager is the host's workspace Pinia store; auth lives in the same registry.
   const stores = host._p?._s;
   const auth = stores?.get('auth') as AuthStore | undefined;
@@ -26,7 +30,7 @@ export async function comfyAccountAuth(host: HostStore, required = false) {
 
   const user = auth.currentUser, key = keys.getApiKey();
   const workspaceId = workspace.activeWorkspaceId, generation = workspace.workspaceTransitionGeneration;
-  const token = await auth.getWorkspaceAuthToken();
+  let token = await auth.getWorkspaceAuthToken();
   const assertCurrent = () => {
     if (user !== auth.currentUser || key !== keys.getApiKey() || (workspaceId !== null &&
         (workspaceId !== workspace.activeWorkspaceId || generation !== workspace.workspaceTransitionGeneration))) {
@@ -34,6 +38,18 @@ export async function comfyAccountAuth(host: HostStore, required = false) {
     }
   };
   assertCurrent();
+  const bridge = (globalThis as typeof globalThis & { __comfyDesktop2?: { Auth?: DesktopAuthBridge } })
+    .__comfyDesktop2?.Auth;
+  const partnerWorkspace = workspace.activeWorkspaceId;
+  const partnerGeneration = workspace.workspaceTransitionGeneration;
+  if (preferPartnerToken && token && partnerWorkspace && bridge?.getPartnerNodeToken) {
+    const partnerToken = await bridge.getPartnerNodeToken(partnerWorkspace).catch(() => null);
+    assertCurrent();
+    if (partnerWorkspace !== workspace.activeWorkspaceId || partnerGeneration !== workspace.workspaceTransitionGeneration) {
+      throw new Error('账户或工作区已切换，请重新提交');
+    }
+    token = partnerToken || token;
+  }
   if (required && !token && !key) throw new Error('请先登录 Comfy 账户，GPT 文本生成使用 Comfy 积分');
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -43,8 +59,11 @@ export async function comfyAccountAuth(host: HostStore, required = false) {
 
 export async function comfySubmissionOptions(host: HostStore, options: RequestInit): Promise<RequestInit> {
   const body = typeof options.body === 'string' ? JSON.parse(options.body) : null;
-  if (!body?.jobs?.some((job: { input?: { config?: { provider?: string } } }) => job.input?.config?.provider === 'comfy')) return options;
-  const { token, key } = await comfyAccountAuth(host);
+  const jobs = body?.jobs as Array<{ input?: { config?: { provider?: string; kind?: string } } }> | undefined;
+  const comfyJobs = jobs?.filter(job => job.input?.config?.provider === 'comfy');
+  if (!comfyJobs?.length) return options;
+  const usePartnerToken = comfyJobs.every(job => job.input?.config?.kind === 'video');
+  const { token, key } = await comfyAccountAuth(host, false, usePartnerToken);
   const headers = new Headers(options.headers);
   headers.delete('X-DAELAB-Comfy-Token');
   headers.delete('X-DAELAB-Comfy-Key');

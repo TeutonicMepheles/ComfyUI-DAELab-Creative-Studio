@@ -68,3 +68,26 @@ test('local generation needs no auth store; missing cloud auth capability is exp
  assert.equal(await comfySubmissionOptions({},request),request);
  await assert.rejects(comfySubmissionOptions({},options()),/无法读取 ComfyUI 登录状态/);
 });
+
+test('Desktop video submission prefers the current workspace partner token and preserves fallback',async t=>{
+ const {host,workspace}=fixture(), request=options();
+ request.body=JSON.stringify({jobs:[{input:{config:{provider:'comfy',kind:'video'}}}]});
+ const original=globalThis.__comfyDesktop2;
+ t.after(()=>{if(original===undefined)delete globalThis.__comfyDesktop2;else globalThis.__comfyDesktop2=original;});
+ const calls=[];
+ const bridge={getPartnerNodeToken:async workspaceId=>{calls.push(workspaceId);return 'renewable-partner-token';}};
+ globalThis.__comfyDesktop2={Auth:bridge};
+ const headers=async ()=> (await comfySubmissionOptions(host,request)).headers;
+ assert.equal((await headers()).get('X-DAELAB-Comfy-Token'),'renewable-partner-token');
+ assert.deepEqual(calls,['personal']);
+ assert.equal((await comfySubmissionOptions(host,options())).headers.get('X-DAELAB-Comfy-Token'),'fresh-workspace-token');
+ assert.equal(calls.length,1);
+ bridge.getPartnerNodeToken=async()=>null;
+ assert.equal((await headers()).get('X-DAELAB-Comfy-Token'),'fresh-workspace-token');
+ bridge.getPartnerNodeToken=async()=>{
+  workspace.activeWorkspaceId='other';
+  workspace.workspaceTransitionGeneration++;
+  return 'token-for-old-workspace';
+ };
+ await assert.rejects(headers(),/账户或工作区已切换/);
+});

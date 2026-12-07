@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "c9296f739df0a34bf41007042ac513e10123e5edf54589442985ebc8e9a59109",
+  "sourceFingerprint": "9a446136678d60f9c21743cd8e7e5be18aedd9b9929961aeda193b6bd807edd9",
   "files": [
     {
       "path": "AGENTS.md",
@@ -1032,7 +1032,7 @@
     },
     {
       "path": "integrations/comfyui/business/README.md",
-      "sha256": "9b671fd20ce6b3220c48676776629afe2943bf10075ccd9daf8d5addc31c1272"
+      "sha256": "011180196f44409e09b5eb1ca9f12c58f3df9e4877a879f2f8572ec19a406a23"
     },
     {
       "path": "integrations/comfyui/business/app_mode_bypass.js",
@@ -1064,7 +1064,7 @@
     },
     {
       "path": "integrations/comfyui/business/comfy_submission_auth.js",
-      "sha256": "234997b08b3ceb3a59ee98da0bd89da36bb414976e42c362552cec09fbe727fc"
+      "sha256": "bb43be4fa9093aa1892057315d3b816eb96526cd09beb1586c2f424055039403"
     },
     {
       "path": "integrations/comfyui/business/creative_canvas_adapter.js",
@@ -1220,7 +1220,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "fa4b71d3c797c80e30585b7b05fdf4af81ebcbff044f2276cba91f0c4ea957e7"
+      "sha256": "7e8fe385e2bd14678fcc612f997790b0e481665dd345c85ae8c32c3a7c4cfd62"
     },
     {
       "path": "integrations/comfyui/media_exports.js",
