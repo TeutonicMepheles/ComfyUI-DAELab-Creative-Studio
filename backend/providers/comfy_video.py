@@ -5,7 +5,7 @@ import uuid
 
 from ..contracts.errors import InvalidInput
 from .contracts import Observation, ProviderUnavailable, SubmissionRejected, SubmissionUncertain
-from .parameters import MAX_MEDIA_REFERENCES, compile_segments
+from .parameters import compile_segments
 
 SEEDANCE_MODELS = ('Seedance 2.5', 'Seedance 2.0', 'Seedance 2.0 Fast', 'Seedance 2.0 Mini')
 SEEDANCE_NODES = {'text2video': 'ByteDance2TextToVideoNode', 'singleImage2video': 'ByteDance2FirstLastFrameNode',
@@ -13,7 +13,7 @@ SEEDANCE_NODES = {'text2video': 'ByteDance2TextToVideoNode', 'singleImage2video'
 SETTING_NAMES = {'generate_audio': 'enableSound'}
 
 
-def _slot_count(inputs, name):
+def slot_count(inputs, name):
     item = inputs.get(name)
     if not item:
         return 0
@@ -31,7 +31,7 @@ def _media_limits(inputs, mode):
     elif mode == 'frames2video':
         images, videos = 2, 0
     elif mode == 'mixed2video':
-        images, videos = _slot_count(inputs, 'reference_images'), _slot_count(inputs, 'reference_videos')
+        images, videos = slot_count(inputs, 'reference_images'), slot_count(inputs, 'reference_videos')
     else:
         return None
     return {'images': {'min': 0 if mode in {'text2video', 'mixed2video'} else images, 'max': images},
@@ -62,6 +62,11 @@ class ComfyVideoProvider:
             kind, spec = options['generate_audio']
             options['generate_audio'] = (kind, {**spec, 'default': True})
         return options
+
+    def reference_limits(self, model, mode):
+        if mode == 'image2video':
+            mode = 'mixed2video'
+        return _media_limits(self.options(model, mode), mode)
 
     async def capabilities(self, model):
         def inspect():
@@ -94,8 +99,7 @@ class ComfyVideoProvider:
             properties['modeType'] = {'items': modes}
             return {'provider': 'comfy', 'model': model, 'kind': 'video', 'local': False, 'available': True,
                     'schema': {'properties': properties, 'config': {'strictModes': True, 'settings': settings}},
-                    'mediaLimits': {'total': MAX_MEDIA_REFERENCES,
-                                    'modes': {mode: limit for mode, limit in media_limits.items() if limit is not None}}}
+                    'mediaLimits': {'modes': {mode: limit for mode, limit in media_limits.items() if limit is not None}}}
         return await asyncio.to_thread(inspect)
 
     def build(self, data, media, request_id):

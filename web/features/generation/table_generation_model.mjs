@@ -37,20 +37,16 @@ export function mediaLimitsForMode(limits,mode){
  const selected=key?modes[key]:null;
  if(!selected)return null;
  return {
+  ...(Number.isInteger(selected.total)?{total:selected.total}:{}),
   ...(validMediaLimit(selected.images)?{images:selected.images}:{}),
   ...(validMediaLimit(selected.videos)?{videos:selected.videos}:{}),
  };
 }
-// Upload capacity is the union of modes the model can actually use, not the current text/frame mode.
-export function uploadMediaLimits(limits){
- const modes=Object.values(limits?.modes||{}).filter(Boolean);
- if(!modes.length)return null;
- let imageMax=0,videoMax=0;
- for(const mode of modes){
-  if(validMediaLimit(mode.images))imageMax=Math.max(imageMax,mode.images.max);
-  if(validMediaLimit(mode.videos))videoMax=Math.max(videoMax,mode.videos.max);
- }
- return {images:{min:0,max:imageMax},videos:{min:0,max:videoMax}};
+// Image tasks infer text-to-image or image editing from the attached images.
+export function taskMediaMode(config, limits){
+ if(config?.kind==='image')return limits?.modes?.image2image?'image2image':'text2image';
+ if(config?.mode==='image2video'&&!limits?.modes?.image2video&&limits?.modes?.mixed2video)return 'mixed2video';
+ return config?.mode;
 }
 export function referenceMediaCounts(assets){
  let images=0,videos=0;
@@ -60,17 +56,19 @@ export function referenceMediaCounts(assets){
  }
  return {images,videos};
 }
-function tooManyMedia(kind,count,maximum,model,scope){
- const subject=kind==='video'?'个参考视频':'张参考图片',owner=model||'当前模型',usage=scope==='mode'?'的当前生成方式':'';
- return `${owner}${usage}最多支持 ${maximum} ${subject}，当前有 ${count} ${subject}。请移除 ${count-maximum} ${subject}。`;
+function tooManyMedia(kind,count,maximum,model){
+ const subject=kind==='video'?'个参考视频':'张参考图片',owner=model||'当前模型';
+ return `${owner}的当前生成方式最多支持 ${maximum} ${subject}，当前有 ${count} ${subject}。请移除 ${count-maximum} ${subject}。`;
 }
-export function mediaLimitError(assets,limits,{model='',mode,scope='mode'}={}){
- const selected=scope==='model'?uploadMediaLimits(limits):mediaLimitsForMode(limits,mode);
+export function mediaLimitError(assets,limits,{model='',mode}={}){
+ const selected=mediaLimitsForMode(limits,mode);
  if(!selected)return null;
  const counts=referenceMediaCounts(assets);
- if(selected.images&&counts.images>selected.images.max)return tooManyMedia('image',counts.images,selected.images.max,model,scope);
- if(selected.videos&&counts.videos>selected.videos.max)return tooManyMedia('video',counts.videos,selected.videos.max,model,scope);
- const maximum=limits?.total,total=counts.images+counts.videos;
+ const errors=[];
+ if(selected.images&&counts.images>selected.images.max)errors.push(tooManyMedia('image',counts.images,selected.images.max,model));
+ if(selected.videos&&counts.videos>selected.videos.max)errors.push(tooManyMedia('video',counts.videos,selected.videos.max,model));
+ if(errors.length)return errors.join(' ');
+ const maximum=selected.total??limits?.total,total=counts.images+counts.videos;
  if(Number.isInteger(maximum)&&maximum>=0&&total>maximum)return `${model||'当前模型'} 单任务最多支持 ${maximum} 项图片和视频参考，当前有 ${total} 项。请移除 ${total-maximum} 项。`;
  return null;
 }
@@ -335,6 +333,13 @@ export function generationInput(table,fieldId,recordId,{allowEmptyPrompt=false,a
  if(!isGeneration(field)||!row)throw new Error('生成列或记录已删除');
  if(row.meta?.generationSourceMissing)throw new Error('来源表格中的任务行已删除；已有结果保留');
  const source=requirePromptSource(table),owner=generationConfigField(table,fieldId),config={...rowGenerationConfig(row,owner.id,owner.generation),promptFieldId:source.id};
+ const declaredLimits=mediaLimits??getModelCatalog().get(config.model)?.capability?.mediaLimits;
+ if(autoImageMode&&!table.meta?.generationInput&&declaredLimits){
+  const inputs=new Set(table.fields.filter(f=>!f.readonly&&f.id!==fieldId).map(f=>f.id));
+  const staged=tableAssets(table,row).filter(asset=>inputs.has(asset.fieldId));
+  const error=mediaLimitError(staged,declaredLimits,{model:config.model,mode:taskMediaMode(config,declaredLimits)});
+  if(error)throw new Error(error);
+ }
  const onlyText=config.mode==='omni2video'&&textOnlyVideoInput(config,videoModes);
  const document=generationPrompt(table,row,source.id,allowEmptyPrompt,onlyText);
  generationAttempts(config);
@@ -387,6 +392,7 @@ export function generationInput(table,fieldId,recordId,{allowEmptyPrompt=false,a
  if(config.mode==='omni2video'){
   config.mode=!assets.length?'text2video':localRef||videoModes&&!('mixed2video' in videoModes)&&'image2video' in videoModes?'image2video':'mixed2video';
  }
+ if(config.mode==='image2video'&&videoModes?.mixed2video&&!videoModes.image2video)config.mode='mixed2video';
  const nonImage=config.mode==='image2video'&&(localRef||videoModes&&!('mixed2video' in videoModes))&&assets.find(a=>a.kind!=='image');
  if(nonImage){
   const kind=nonImage.kind;
@@ -395,7 +401,6 @@ export function generationInput(table,fieldId,recordId,{allowEmptyPrompt=false,a
  if(localRef&&assets.length>9)throw new Error(config.model+' 最多支持 9 张参考图片，当前有 '+assets.length+' 张。请移除 '+(assets.length-9)+' 张。');
  if(config.kind==='video'&&videoModes&&!Object.hasOwn(videoModes,config.mode))throw new Error(unsupportedVideoInput(config,videoModes));
  if(automaticImage)config.mode=assets.length?'image2image':'text2image';
- const declaredLimits=mediaLimits??getModelCatalog().get(config.model)?.capability?.mediaLimits;
  const limitError=mediaLimitError(assets,declaredLimits,{model:config.model,mode:config.mode});
  if(limitError)throw new Error(limitError);
  return {recordId,fieldId,config:{...structuredClone(config),...(isComfyGenerationModel(config.model)?{provider:'comfy'}:{})},project:needsGenerationProject(config.model)?table.meta.generationProject||'':'',segments,assets};

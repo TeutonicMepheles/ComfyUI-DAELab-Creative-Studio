@@ -7,7 +7,7 @@ import uuid
 
 from ..contracts.errors import InvalidInput
 from .contracts import Observation, ProviderUnavailable, SubmissionRejected, SubmissionUncertain
-from .parameters import BASE_IMAGE_MODEL, BASE_REFERENCE_VIDEO_MODEL, BASE_VIDEO_MODEL, IMAGE_MODEL, VIDEO_MODEL, REFERENCE_VIDEO_MODEL, IMAGE_FILES, VIDEO_FILES, MAX_MEDIA_REFERENCES, compile_segments, settings_for, image_graph, video_graph
+from .parameters import BASE_IMAGE_MODEL, BASE_REFERENCE_VIDEO_MODEL, BASE_VIDEO_MODEL, IMAGE_MODEL, VIDEO_MODEL, REFERENCE_VIDEO_MODEL, IMAGE_FILES, VIDEO_FILES, compile_segments, settings_for, image_graph, video_graph
 
 
 _VERIFIED_LOCK = threading.Lock()
@@ -137,6 +137,23 @@ class NativeProvider:
         if kind == 'video' and video_profile == 'base':
             self.id, self.model = ('local-h3-reference-base', BASE_REFERENCE_VIDEO_MODEL) if reference else ('local-h3-base', BASE_VIDEO_MODEL)
 
+    def reference_modes(self):
+        if self.reference:
+            return {'image2video': [1, 9]}
+        if self.kind == 'video':
+            return {'text2video': [0, 0], 'singleImage2video': [1, 1],
+                    'lastImage2video': [1, 1], 'frames2video': [2, 2]}
+        modes = {'text2image': [0, 0]}
+        if {'LoadImage', 'ImageScale'}.issubset(self.inventory.node_types()):
+            modes['image2image'] = [1, 1]
+        return modes
+
+    def reference_limits(self, model, mode):
+        counts = self.reference_modes().get(mode)
+        if counts is None or model != self.model:
+            raise InvalidInput('本地模型不支持当前参考模式。')
+        return {'images': {'min': counts[0], 'max': counts[1]}, 'videos': {'min': 0, 'max': 0}}
+
     async def capabilities(self, model):
         if model != self.model:
             raise ProviderUnavailable('Provider does not own the selected model.')
@@ -150,11 +167,7 @@ class NativeProvider:
         props = {'width': {'type': 'integer', 'displayName': '宽度', 'default': settings['width'], 'min': 256 if kind == 'image' else 32, 'max': 2048 if kind == 'image' else 16384, 'step': 32},
                  'height': {'type': 'integer', 'displayName': '高度', 'default': settings['height'], 'min': 256 if kind == 'image' else 32, 'max': 2048 if kind == 'image' else 16384, 'step': 32},
                  'seed': {'type': 'integer', 'displayName': '种子（-1 为随机）', 'default': -1, 'min': -1, 'max': 9007199254740991},
-                 'modeType': {'items': {'text2image': [0, 0]} if kind == 'image' else {'text2video': [0, 0], 'singleImage2video': [1, 1], 'lastImage2video': [1, 1], 'frames2video': [2, 2]}}}
-        if self.reference:
-            props['modeType']['items'] = {'image2video': [1, 9]}
-        if kind == 'image' and {'LoadImage', 'ImageScale'}.issubset(set(self.inventory.node_types())):
-            props['modeType']['items']['image2image'] = [1, 1]
+                 'modeType': {'items': self.reference_modes()}}
         if kind == 'video':
             turbo = not self.reference and 'loras' in self.inventory.bindings
             if turbo:
@@ -185,7 +198,7 @@ class NativeProvider:
                              'steps': sample.get('steps', schedule.get('steps')),
                              **({'turboSteps': 8} if kind == 'video' and turbo and self.video_profile != 'base' else {})},
                 'schema': {'properties': props, 'config': schema_config},
-                'mediaLimits': {'total': MAX_MEDIA_REFERENCES, 'modes': media_limits}}
+                'mediaLimits': {'modes': media_limits}}
 
     def build(self, data, media, request_id):
         config = data['config']

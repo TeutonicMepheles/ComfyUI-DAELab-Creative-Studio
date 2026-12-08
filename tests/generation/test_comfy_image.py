@@ -14,6 +14,7 @@ def schema(node):
                'background': ('COMBO', {'options': ['auto', 'opaque'], 'default': 'auto'}),
                'custom_width': ('INT', {'default': 1024, 'min': 480, 'max': 3840, 'step': 16}),
                'custom_height': ('INT', {'default': 1024, 'min': 480, 'max': 3840, 'step': 16})}
+    options['images'] = ('COMFY_AUTOGROW_V3', {'template': {'names': [f'image_{i}' for i in range(1, 17)]}})
     return {'required': {'model': ('COMFY_DYNAMICCOMBO_V3', {'options': [
         {'key': model, 'inputs': {'required': options}} for model in ComfyImageProvider.models.values()]})}}
 
@@ -80,6 +81,25 @@ class ComfyImageTests(unittest.IsolatedAsyncioTestCase):
                 self.provider.build(data, bad, 'bad')
         with self.assertRaises(InvalidInput):
             self.provider.build(self.data(), media, 'bad-mode')
+
+    async def test_image_reference_capacity_follows_installed_slots(self):
+        for maximum in (16, 4, 0):
+            definition = schema(None)
+            selected = definition['required']['model'][1]['options'][0]
+            selected['inputs']['required']['images'][1]['template']['names'] = [f'image_{i + 1}' for i in range(maximum)]
+            self.provider.schema = lambda _: definition
+            caps = await self.provider.capabilities('GPT Image 2')
+            modes = caps['mediaLimits']['modes']
+            self.assertEqual(modes['text2image']['images']['max'], 0)
+            self.assertEqual('image2image' in modes, bool(maximum))
+            media = [{'kind': 'image', 'path': 'example.png'}] * maximum
+            data = self.data(mode='image2image')
+            if maximum:
+                self.assertEqual(modes['image2image']['images']['max'], maximum)
+                graph = self.provider.build(data, media, 'edge')['graph']
+                self.assertIn(f'model.images.image_{maximum}', graph['generate']['inputs'])
+            with self.assertRaises(InvalidInput):
+                self.provider.build(data, media + [{'kind': 'image'}], 'over')
 
     async def test_missing_node_is_unavailable(self):
         self.provider.schema = lambda node: None

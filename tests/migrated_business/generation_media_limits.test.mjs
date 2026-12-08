@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createVideoTasks} from '../../frontend/src/features/generation/video_tasks_model.mjs';
 import {bindLinkedTaskReference} from '../../frontend/src/features/generation/video_task_linked_prompt.mjs';
-import {generationInput,rowGenerationConfig,mediaLimitError,mediaLimitsForMode,referenceMediaCounts,uploadMediaLimits} from '../../frontend/src/features/generation/table_generation_model.mjs';
+import {generationInput,rowGenerationConfig,mediaLimitError,mediaLimitsForMode,referenceMediaCounts,taskMediaMode} from '../../frontend/src/features/generation/table_generation_model.mjs';
 
 const limits={
   total:32,
@@ -14,12 +14,12 @@ const limits={
   },
 };
 
-test('mode limits stay exact while upload capacity uses the model union',()=>{
+test('upload and execution resolve the same mode, with optional combined limits',()=>{
   assert.deepEqual(mediaLimitsForMode(limits,'frames2video'),limits.modes.frames2video);
-  assert.deepEqual(uploadMediaLimits(limits),{
-    images:{min:0,max:30},
-    videos:{min:0,max:10},
-  });
+  assert.equal(taskMediaMode({kind:'video',mode:'singleImage2video'},limits),'singleImage2video');
+  assert.equal(taskMediaMode({kind:'image',mode:'text2image'},{modes:{image2image:{}}}),'image2image');
+  const mixed=[...Array.from({length:30},()=>({kind:'image'})),...Array.from({length:10},()=>({kind:'video'}))];
+  assert.equal(mediaLimitError(mixed,{modes:limits.modes},{mode:'omni2video'}),null);
   assert.match(mediaLimitError(Array.from({length:11},()=>({kind:'video'})),limits,{model:'Seedance 2.5',mode:'mixed2video'}),/最多支持 10 个参考视频/);
   assert.match(mediaLimitError([...Array.from({length:30},()=>({kind:'image'})),...Array.from({length:3},()=>({kind:'video'}))],limits,{model:'Seedance 2.5',mode:'mixed2video'}),/最多支持 32 项/);
   assert.deepEqual(referenceMediaCounts([{kind:'image'},{},{kind:'video'}]),{images:2,videos:1});

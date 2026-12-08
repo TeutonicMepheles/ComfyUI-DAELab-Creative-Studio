@@ -4,7 +4,7 @@ import hashlib
 import uuid
 
 from ..contracts.errors import InvalidInput
-from .comfy_video import ComfyVideoProvider
+from .comfy_video import ComfyVideoProvider, slot_count
 from .parameters import compile_segments
 
 
@@ -14,6 +14,15 @@ class ComfyImageProvider(ComfyVideoProvider):
     models = {'GPT Image 2': 'gpt-image-2', 'GPT Image 2.5 Flare': 'gpt-image-2.5-flare',
               'GPT Image 2.5 Sunburst': 'gpt-image-2.5-sunburst'}
     nodes = dict.fromkeys(('text2image', 'image2image'), 'OpenAIGPTImageNodeV2')
+
+    @staticmethod
+    def _limits(options, mode):
+        maximum = slot_count(options, 'images') if mode == 'image2image' else 0
+        return {'images': {'min': int(mode == 'image2image'), 'max': maximum},
+                'videos': {'min': 0, 'max': 0}}
+
+    def reference_limits(self, model, mode):
+        return self._limits(self.options(model, mode), mode)
 
     async def capabilities(self, model):
         def inspect():
@@ -32,10 +41,14 @@ class ComfyImageProvider(ComfyVideoProvider):
                                         'custom_width': '自定义宽度', 'custom_height': '自定义高度'}[name]
                 properties[name] = value
             settings = list(properties)
-            properties['modeType'] = {'items': {mode: [] for mode in self.nodes}}
+            modes = {'text2image': self._limits(options, 'text2image')}
+            if slot_count(options, 'images'):
+                modes['image2image'] = self._limits(options, 'image2image')
+            properties['modeType'] = {'items': {mode: [] for mode in modes}}
             return {'provider': 'comfy', 'model': model, 'kind': 'image', 'local': False, 'available': True,
                     'schema': {'properties': properties, 'config': {'strictModes': True,
-                               'settings': {mode: settings for mode in self.nodes}}}}
+                               'settings': {mode: settings for mode in modes}}},
+                    'mediaLimits': {'modes': modes}}
         return await asyncio.to_thread(inspect)
 
     def build(self, data, media, request_id):
@@ -45,8 +58,9 @@ class ComfyImageProvider(ComfyVideoProvider):
         options = self.options(config.get('model'), mode)
         if config.get('kind') != 'image':
             raise InvalidInput('GPT Image 输出类型必须为图片。')
-        if any(item['kind'] != 'image' for item in media) or len(media) > 16:
-            raise InvalidInput('GPT Image 最多接收 16 张参考图片。')
+        maximum = self._limits(options, mode)['images']['max']
+        if any(item['kind'] != 'image' for item in media) or len(media) > maximum:
+            raise InvalidInput(f'{config["model"]} 在当前模式最多接收 {maximum} 张参考图片，不支持参考视频。')
         if (mode == 'text2image' and media) or (mode == 'image2image' and not media):
             raise InvalidInput('请按文生图／图生图模式选择参考图片。')
         prompt = compile_segments(data.get('segments', []), media)
