@@ -29,6 +29,51 @@ export const GENERATION_MODELS={
  video:generationModels('video','comfy').concat(generationModels('video','local')),
 };
 export const MAX_GENERATION_ATTEMPTS=4;
+const validMediaLimit=value=>value&&typeof value==='object'&&Number.isInteger(value.min)&&Number.isInteger(value.max)&&value.min>=0&&value.max>=value.min;
+export function mediaLimitsForMode(limits,mode){
+ const modes=limits?.modes;
+ if(!modes||!mode)return null;
+ const key=mode==='omni2video'?['mixed2video','image2video','text2video'].find(candidate=>modes[candidate]):mode;
+ const selected=key?modes[key]:null;
+ if(!selected)return null;
+ return {
+  ...(validMediaLimit(selected.images)?{images:selected.images}:{}),
+  ...(validMediaLimit(selected.videos)?{videos:selected.videos}:{}),
+ };
+}
+// Upload capacity is the union of modes the model can actually use, not the current text/frame mode.
+export function uploadMediaLimits(limits){
+ const modes=Object.values(limits?.modes||{}).filter(Boolean);
+ if(!modes.length)return null;
+ let imageMax=0,videoMax=0;
+ for(const mode of modes){
+  if(validMediaLimit(mode.images))imageMax=Math.max(imageMax,mode.images.max);
+  if(validMediaLimit(mode.videos))videoMax=Math.max(videoMax,mode.videos.max);
+ }
+ return {images:{min:0,max:imageMax},videos:{min:0,max:videoMax}};
+}
+export function referenceMediaCounts(assets){
+ let images=0,videos=0;
+ for(const asset of assets){
+  if(asset.kind==='video')videos+=1;
+  else if(asset.kind==='image'||!asset.kind)images+=1;
+ }
+ return {images,videos};
+}
+function tooManyMedia(kind,count,maximum,model,scope){
+ const subject=kind==='video'?'个参考视频':'张参考图片',owner=model||'当前模型',usage=scope==='mode'?'的当前生成方式':'';
+ return `${owner}${usage}最多支持 ${maximum} ${subject}，当前有 ${count} ${subject}。请移除 ${count-maximum} ${subject}。`;
+}
+export function mediaLimitError(assets,limits,{model='',mode,scope='mode'}={}){
+ const selected=scope==='model'?uploadMediaLimits(limits):mediaLimitsForMode(limits,mode);
+ if(!selected)return null;
+ const counts=referenceMediaCounts(assets);
+ if(selected.images&&counts.images>selected.images.max)return tooManyMedia('image',counts.images,selected.images.max,model,scope);
+ if(selected.videos&&counts.videos>selected.videos.max)return tooManyMedia('video',counts.videos,selected.videos.max,model,scope);
+ const maximum=limits?.total,total=counts.images+counts.videos;
+ if(Number.isInteger(maximum)&&maximum>=0&&total>maximum)return `${model||'当前模型'} 单任务最多支持 ${maximum} 项图片和视频参考，当前有 ${total} 项。请移除 ${total-maximum} 项。`;
+ return null;
+}
 export function generationAttempts(config){
  const attempts=config?.attempts??1;
  if(!Number.isInteger(attempts)||attempts<1||attempts>MAX_GENERATION_ATTEMPTS)throw new Error('抽卡次数必须是 1–4 的整数');
@@ -285,7 +330,7 @@ function unsupportedVideoInput(config,modes){
  const action=change[config.mode]||(modes.singleImage2video?'可切换到「首尾帧」并只选择首帧图片。':modes.frames2video?'可切换到「首尾帧」并选择两张图片。':modes.text2video?'可在「全能参考」中只输入文字。':'请更换支持该输入方式的模型。');
  return config.model+' 当前不支持'+input+'。'+action;
 }
-export function generationInput(table,fieldId,recordId,{allowEmptyPrompt=false,autoImageMode=false,videoModes}={}){
+export function generationInput(table,fieldId,recordId,{allowEmptyPrompt=false,autoImageMode=false,videoModes,mediaLimits}={}){
  const field=table.fields.find(f=>f.id===fieldId),row=table.records.find(r=>r.id===recordId);
  if(!isGeneration(field)||!row)throw new Error('生成列或记录已删除');
  if(row.meta?.generationSourceMissing)throw new Error('来源表格中的任务行已删除；已有结果保留');
@@ -350,6 +395,9 @@ export function generationInput(table,fieldId,recordId,{allowEmptyPrompt=false,a
  if(localRef&&assets.length>9)throw new Error(config.model+' 最多支持 9 张参考图片，当前有 '+assets.length+' 张。请移除 '+(assets.length-9)+' 张。');
  if(config.kind==='video'&&videoModes&&!Object.hasOwn(videoModes,config.mode))throw new Error(unsupportedVideoInput(config,videoModes));
  if(automaticImage)config.mode=assets.length?'image2image':'text2image';
+ const declaredLimits=mediaLimits??getModelCatalog().get(config.model)?.capability?.mediaLimits;
+ const limitError=mediaLimitError(assets,declaredLimits,{model:config.model,mode:config.mode});
+ if(limitError)throw new Error(limitError);
  return {recordId,fieldId,config:{...structuredClone(config),...(isComfyGenerationModel(config.model)?{provider:'comfy'}:{})},project:needsGenerationProject(config.model)?table.meta.generationProject||'':'',segments,assets};
 }
 export const inputStamp=input=>JSON.stringify(input);

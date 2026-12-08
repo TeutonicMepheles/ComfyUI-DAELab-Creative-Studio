@@ -5,12 +5,37 @@ import uuid
 
 from ..contracts.errors import InvalidInput
 from .contracts import Observation, ProviderUnavailable, SubmissionRejected, SubmissionUncertain
-from .parameters import compile_segments
+from .parameters import MAX_MEDIA_REFERENCES, compile_segments
 
 SEEDANCE_MODELS = ('Seedance 2.5', 'Seedance 2.0', 'Seedance 2.0 Fast', 'Seedance 2.0 Mini')
 SEEDANCE_NODES = {'text2video': 'ByteDance2TextToVideoNode', 'singleImage2video': 'ByteDance2FirstLastFrameNode',
          'frames2video': 'ByteDance2FirstLastFrameNode', 'mixed2video': 'ByteDance2ReferenceNodeV2'}
 SETTING_NAMES = {'generate_audio': 'enableSound'}
+
+
+def _slot_count(inputs, name):
+    item = inputs.get(name)
+    if not item:
+        return 0
+    try:
+        return len(item[1]['template']['names'])
+    except (KeyError, TypeError):
+        return 0
+
+
+def _media_limits(inputs, mode):
+    if mode == 'text2video':
+        images = videos = 0
+    elif mode == 'singleImage2video':
+        images, videos = 1, 0
+    elif mode == 'frames2video':
+        images, videos = 2, 0
+    elif mode == 'mixed2video':
+        images, videos = _slot_count(inputs, 'reference_images'), _slot_count(inputs, 'reference_videos')
+    else:
+        return None
+    return {'images': {'min': 0 if mode in {'text2video', 'mixed2video'} else images, 'max': images},
+            'videos': {'min': 0, 'max': videos}}
 
 
 class ComfyVideoProvider:
@@ -40,7 +65,7 @@ class ComfyVideoProvider:
 
     async def capabilities(self, model):
         def inspect():
-            properties, modes, settings = {}, {}, {}
+            properties, modes, settings, media_limits = {}, {}, {}, {}
             for mode in self.nodes:
                 try:
                     inputs = self.options(model, mode)
@@ -48,6 +73,7 @@ class ComfyVideoProvider:
                     continue
                 modes[mode] = []
                 settings[mode] = []
+                media_limits[mode] = _media_limits(inputs, mode)
                 for name in ('ratio', 'resolution', 'duration', 'generate_audio'):
                     if name not in inputs:
                         continue
@@ -67,7 +93,9 @@ class ComfyVideoProvider:
                 raise ProviderUnavailable(f'当前 ComfyUI 未加载此版本的官方 {self.label} 节点。')
             properties['modeType'] = {'items': modes}
             return {'provider': 'comfy', 'model': model, 'kind': 'video', 'local': False, 'available': True,
-                    'schema': {'properties': properties, 'config': {'strictModes': True, 'settings': settings}}}
+                    'schema': {'properties': properties, 'config': {'strictModes': True, 'settings': settings}},
+                    'mediaLimits': {'total': MAX_MEDIA_REFERENCES,
+                                    'modes': {mode: limit for mode, limit in media_limits.items() if limit is not None}}}
         return await asyncio.to_thread(inspect)
 
     def build(self, data, media, request_id):

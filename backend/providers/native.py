@@ -7,7 +7,7 @@ import uuid
 
 from ..contracts.errors import InvalidInput
 from .contracts import Observation, ProviderUnavailable, SubmissionRejected, SubmissionUncertain
-from .parameters import BASE_IMAGE_MODEL, BASE_REFERENCE_VIDEO_MODEL, BASE_VIDEO_MODEL, IMAGE_MODEL, VIDEO_MODEL, REFERENCE_VIDEO_MODEL, IMAGE_FILES, VIDEO_FILES, compile_segments, settings_for, image_graph, video_graph
+from .parameters import BASE_IMAGE_MODEL, BASE_REFERENCE_VIDEO_MODEL, BASE_VIDEO_MODEL, IMAGE_MODEL, VIDEO_MODEL, REFERENCE_VIDEO_MODEL, IMAGE_FILES, VIDEO_FILES, MAX_MEDIA_REFERENCES, compile_segments, settings_for, image_graph, video_graph
 
 
 _VERIFIED_LOCK = threading.Lock()
@@ -172,12 +172,20 @@ class NativeProvider:
         sample = graph.get('sample', {}).get('inputs', {})
         schedule = graph.get('schedule', {}).get('inputs', {})
         sampler = graph.get('sampler', {}).get('inputs', {})
+        media_limits = {
+            mode: {
+                'images': {'min': counts[0], 'max': counts[1]},
+                'videos': {'min': 0, 'max': 0},
+            }
+            for mode, counts in props['modeType']['items'].items()
+        }
         return {'model': model, 'kind': kind, 'local': True, 'available': True,
                 'weightBinding': prepared['models'],
                 'sampling': {'sampler': sample.get('sampler_name', sampler.get('sampler_name')),
                              'steps': sample.get('steps', schedule.get('steps')),
                              **({'turboSteps': 8} if kind == 'video' and turbo and self.video_profile != 'base' else {})},
-                'schema': {'properties': props, 'config': schema_config}}
+                'schema': {'properties': props, 'config': schema_config},
+                'mediaLimits': {'total': MAX_MEDIA_REFERENCES, 'modes': media_limits}}
 
     def build(self, data, media, request_id):
         config = data['config']

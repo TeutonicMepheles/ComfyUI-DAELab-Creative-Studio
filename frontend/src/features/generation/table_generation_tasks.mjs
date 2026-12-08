@@ -36,7 +36,7 @@ export const generationTaskStyle=`
 export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],notify,prepareGeneration,getConfig,onUpdate=()=>{},onPrepared=()=>{},onReports=()=>{},canGenerate=()=>true,autoImageMode=false}){
  let alive=true,polling=false,submitting=false,epoch=0;const controlling=new Set();
   const live=new Map(),localErrors=new Map(),discovered=new Map(),discoveredByTarget=new Map(),editGroups=new Map(),missingRequests=new Set(),attemptGroups=new Map(),attemptTargets=new Map();
- const buildInput=(table,fieldId,recordId,videoModes)=>generationInput(table,fieldId,recordId,{autoImageMode,videoModes});
+ const buildInput=(table,fieldId,recordId,videoModes,mediaLimits)=>generationInput(table,fieldId,recordId,{autoImageMode,videoModes,mediaLimits});
  const targetKey=(recordId,fieldId)=>JSON.stringify([recordId,fieldId]);
  const targetReferences=(row,fieldId)=>[...new Map([...(row?.meta?.studioGenerationRefs?.[fieldId]||[]),...(discoveredByTarget.get(targetKey(row?.id,fieldId))?.values()||[])].map(ref=>[ref.requestId,ref])).values()].sort((a,b)=>(a.source.createdAt||0)-(b.source.createdAt||0));
  const reference=(row,fieldId)=>{const stable=identity(),refs=targetReferences(row,fieldId).filter(ref=>ref.source?.recordId===row?.id&&ref.source?.fieldId===fieldId&&(!stable||ref.source.documentId===stable.documentId&&ref.source.tableId===stable.tableId&&ref.source.nodeId===stable.nodeId));return refs.at(-1);};
@@ -108,9 +108,9 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
     const old=stateFor(row,fieldId);if(old&&!old.legacy&&['waiting','running','pausing','interrupting','needs_recovery'].includes(old.phase))throw new Error('请先核对原任务，未知状态不能直接创建新任务');
     const config=rowGenerationConfig(row,owner.id,owner.generation);
     if(!capabilities.has(config.model))capabilities.set(config.model,await modelCapabilities(config));
-    const modes=capabilities.get(config.model)?.schema?.properties?.modeType?.items;
+    const capability=capabilities.get(config.model),modes=capability?.schema?.properties?.modeType?.items;
     let input;
-    try{input=buildInput(table,fieldId,row.id,modes);}
+    try{input=buildInput(table,fieldId,row.id,modes,capability?.mediaLimits);}
     catch(error){
      if(rows.length===1)throw error;
      throw new Error((row.name||'任务 '+(table.records.indexOf(row)+1))+'：'+error.message);
