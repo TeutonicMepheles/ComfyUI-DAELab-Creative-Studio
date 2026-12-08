@@ -64,6 +64,10 @@ class QwenCapabilityTests(unittest.IsolatedAsyncioTestCase):
         provider = NativeProvider('image', inventory=Inventory(), queue=Queue(), media_input=stage)
         cap = await provider.capabilities(IMAGE_MODEL)
         self.assertEqual(cap['schema']['properties']['modeType']['items']['image2image'], [1, 1])
+        self.assertEqual(cap['mediaLimits']['modes']['image2image'],
+                         {'images': {'min': 1, 'max': 1}, 'videos': {'min': 0, 'max': 0}})
         nodes.clear()
         cap = await provider.capabilities(IMAGE_MODEL)
         self.assertNotIn('image2image', cap['schema']['properties']['modeType']['items'])
+        self.assertEqual(cap['mediaLimits']['modes']['text2image'],
+                         {'images': {'min': 0, 'max': 0}, 'videos': {'min': 0, 'max': 0}})

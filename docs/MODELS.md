@@ -42,6 +42,8 @@ Qwen 使用本机 Ollama 回环接口 `127.0.0.1:11434`。注册清单、已安�
 
 本地文生图使用 Qwen-Image-2.1 Turbo；文生视频、首帧与首尾帧使用 MiniMax H3 FL；1–9 张图片参考使用独立的 MiniMax H3 Ref。Ref 的图片顺序保留为 `<Picture N>` 编号，当前不接入视频或音频参考。生成节点与多维表格共用这些提供方和任务服务。权重格式与名称来自显式绑定，不自动切换量化版本；图片 GGUF 编码器需要已安装的 `CLIPLoaderGGUF` 节点及匹配的 mmproj 文件。清单档位查询时检查文件信息、节点及原生工作流，实际提交前核对权重 SHA-256。
 
+模型能力接口按生成方式返回 `mediaLimits`，来源是当前提供方构图约束或已安装官方节点槽位；单任务图片与视频参考合计上限为 32。Creative Studio 的上传栏和提交预检使用该字段，DAELAB 节点的 100 个 Autogrow 槽位只是工作流兼容容量，不是可执行上限。Qwen 图片参考仍按 Creative Studio 单图路径限制为 1 张。
+
 ## LLM 优化
 
 GPT-6 Luna 在独立 LLM 节点和表格优化中均通过官方 `OpenAIChatNode` 对应的 Comfy Partner Responses 通道执行，使用当前 ComfyUI 工作区积分，不读取 OpenAI API Key。宿主须启用 API 节点并支持该模型；表格积分估算从官方 Partner Node Pricing 文档读取，实际用量来自原生响应头。独立节点支持文字优化与单图反推，两处均保留原请求身份、不自动重试计费 POST。新增接线采用模拟接口验证，不代表已执行付费验收。

@@ -130,6 +130,13 @@ class SeedanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(caps['schema']['properties']['modeType']['items']), list(NODES))
         self.assertTrue(caps['schema']['config']['strictModes'])
         self.assertNotIn('frames2video_ratio', caps['schema']['properties'])
+        self.assertEqual(caps['mediaLimits']['total'], 32)
+        self.assertEqual(caps['mediaLimits']['modes']['text2video'],
+                         {'images': {'min': 0, 'max': 0}, 'videos': {'min': 0, 'max': 0}})
+        self.assertEqual(caps['mediaLimits']['modes']['frames2video'],
+                         {'images': {'min': 2, 'max': 2}, 'videos': {'min': 0, 'max': 0}})
+        self.assertEqual(caps['mediaLimits']['modes']['mixed2video'],
+                         {'images': {'min': 0, 'max': 9}, 'videos': {'min': 0, 'max': 3}})
         self.provider.schema = lambda name: schema(name) if name == NODES['text2video'] else None
         caps = await self.provider.capabilities('Seedance 2.5')
         self.assertEqual(list(caps['schema']['properties']['modeType']['items']), ['text2video'])

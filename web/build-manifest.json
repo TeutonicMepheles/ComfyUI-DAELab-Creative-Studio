@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "b912b9c4771f444fa7f9363c31a9e61f1709383fd383a88a7c083d59662201a1",
+  "sourceFingerprint": "1130a5e99505ee43f532d356756677c2c84b7acf8c0a4eda5cf023e6436a3730",
   "files": [
     {
       "path": "AGENTS.md",
@@ -520,7 +520,7 @@
     },
     {
       "path": "features/generation/README.md",
-      "sha256": "1e656a68800dfcb142e6cb74c623477fe829103efb1150ac3a5d3852ae0f887b"
+      "sha256": "78f356b521e4353d542d0f0cf8aece8b7fa5adf110f4733e0163c9fd823094c2"
     },
     {
       "path": "features/generation/control_labels.js",
@@ -560,7 +560,7 @@
     },
     {
       "path": "features/generation/table_generation_model.mjs",
-      "sha256": "3025ce17eee70f2931048ec687aefb28e2668f82732b7f6a5d1d1e3be0f79fe3"
+      "sha256": "b908de0b1839cc2cd629cc58005835ea7f8ff5520eec5d8f0f25d1fb3f62b4b3"
     },
     {
       "path": "features/generation/table_generation_panel.mjs",
@@ -568,7 +568,7 @@
     },
     {
       "path": "features/generation/table_generation_tasks.mjs",
-      "sha256": "a3d96f34e816b3e6d17c0839214f14634e9103619f3b55b38f55937d65d65e07"
+      "sha256": "c020f42d4a19700611e2a0053c1649bbb9d921bab0fd496a3cfae1fde5a847af"
     },
     {
       "path": "features/generation/task_snapshots.mjs",
@@ -596,7 +596,7 @@
     },
     {
       "path": "features/generation/video_tasks_panel.mjs",
-      "sha256": "b9d5f0974208a73311e99b2e7336a6e6d6e295f2427483367f0e3a96fa9b8d39"
+      "sha256": "8dbf49ea7404c707142b9a4023a9d5f09a7598bab11faecd89f0061f1719f0a4"
     },
     {
       "path": "features/groups/AGENTS.md",
@@ -1224,7 +1224,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "eb56d5e91b5e0f72686667ea67dcb14cf6977eb508c50a13f5b19d1d1f7443c2"
+      "sha256": "20cdb178a17e7c225478d42a92aa3c96f25c4dd7aa2632ad5d432c26d75b038f"
     },
     {
       "path": "integrations/comfyui/media_exports.js",

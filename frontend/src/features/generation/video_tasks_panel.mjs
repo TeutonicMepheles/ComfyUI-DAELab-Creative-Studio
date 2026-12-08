@@ -15,7 +15,7 @@ import {createTextSide} from '../../ui/text_side.mjs';
 import {isTableSource,readTableSnapshot,previewTableRow,writeTablePrompts,deselectTableRow} from '../../application/table_exchange.mjs';
 import {effectivePrompt,toColumnPrompt,promptContent} from '../prompt/table_prompt_template.mjs';
 import {tableAssets,promptText} from '../prompt/table_prompt_model.mjs';
-import {rowGenerationConfig,setRowGenerationConfig,promptColumns,syncGenerationFrameTags,generationFrames,generationInput,isComfyGenerationModel} from './table_generation_model.mjs';
+import {rowGenerationConfig,setRowGenerationConfig,promptColumns,syncGenerationFrameTags,generationFrames,generationInput,isComfyGenerationModel,mediaLimitError,referenceMediaCounts,uploadMediaLimits} from './table_generation_model.mjs';
 import {videoResultAssets} from './libtv_video_model.mjs';
 import {addField,uid,normalizeTable} from '../../application/table_model.mjs';
 import {fillMaterialCell,removeMaterialItem} from '../../application/table_material_columns.mjs';
@@ -24,6 +24,8 @@ import {stopCanvasPropagation} from '../../ui/list_editor_controls.mjs';
 import {bindMaterialThumbnail} from '../../application/table_content_view.mjs';
 import {generationInputKind,generationInputRole} from './generation_input.js';
 import {videoTaskResultPreviews} from './video_task_results.js';
+import {catalogModelCapabilities} from './table_generation_api.mjs';
+import {getModelCatalog} from '../models/model_catalog.mjs';
 
 const widget=(node,name)=>node.widgets?.find(w=>w.name===name);
 const element=(tag,parent,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;parent?.append(el);return el;};
@@ -138,11 +140,19 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
   }).catch(()=>{if(currentRequest()){estimate.hidden=true;estimate.textContent='';}});
  }
  function notify(message){notice=message;status.textContent=message;status.hidden=!message;}
+ function cachedMediaLimits(model=config()?.model){return model?getModelCatalog().get(model)?.capability?.mediaLimits||null:null;}
+ function enforceMaterialLimits(row,assets){
+  const cfg=row&&rowGenerationConfig(row,state.fieldId,field().generation),limits=cachedMediaLimits(cfg?.model);
+  if(!cfg||!limits)throw new Error('模型限制尚未读取完成，请等待模型检测后再添加素材');
+  const error=mediaLimitError(assets,limits,{model:cfg.model,scope:'model'});
+  if(error)throw new Error(error);
+ }
  function acceptMaterials(key,collection,{replace=true}={}){
   const row=state.table.records.find(r=>r.id===key);if(!row)throw new Error('任务已删除');
   if(node.mode||generation.submitting||active(row))throw new Error('请先中止当前生成');
   const existing=tableAssets(state.table,row),assets=replace?collection.assets:collection.assets.filter(asset=>!existing.some(old=>asset.nodeId&&old.sourceNodeId===asset.nodeId||old.url==='/view?'+new URLSearchParams({filename:asset.filename,subfolder:asset.subfolder||'',type:asset.type||'input'})));
   if(!assets.length)return;
+  enforceMaterialLimits(row,replace?assets:[...existing.filter(asset=>asset.fieldId!==state.fieldId),...assets]);
   editor.change(t=>{
    const target=t.fields.find(f=>!f.readonly&&['content','assets'].includes(f.type))||addField(t,{name:'参考素材',type:'content'});if(replace)t.records.find(record=>record.id===key).values[target.id]=[];fillMaterialCell(t,key,target.id,{...collection,assets});
    const row=t.records.find(r=>r.id===key),cfg=rowGenerationConfig(row,state.fieldId,field().generation);
@@ -151,14 +161,21 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
  }
  async function uploadMaterials(files,recordId){
   const row=state.table.records.find(r=>r.id===recordId);if(!files.length||!row||disposed||node.mode||uploadController||generation.submitting||active(row))return;
-  const snapshot=JSON.stringify(row),controller=new AbortController();uploadController=controller;emptyMaterial.disabled=true;notify('正在添加素材…');
+  const snapshot=JSON.stringify(row),cfg=config(),controller=new AbortController();uploadController=controller;emptyMaterial.disabled=true;notify('正在读取模型限制…');
   try{
+   const capability=await catalogModelCapabilities(cfg);if(disposed)return;
+   if(JSON.stringify(state.table.records.find(r=>r.id===recordId))!==snapshot||config()?.model!==cfg.model)throw new Error('任务或模型已变化，请重新添加素材');
+   const limits=capability?.mediaLimits;
+   if(!limits)throw new Error('模型未声明参考素材数量，未执行上传');
+   const selected=files.map(file=>{const extension=file.name.match(/\.(png|jpe?g|webp|mp4|webm|mov)$/i)?.[0].toLowerCase();if(!extension)throw new Error('请选择 PNG、JPG、WebP、MP4、WebM 或 MOV 文件');return {file,extension,kind:/\.(mp4|webm|mov)$/.test(extension)?'video':'image'};});
+   const error=mediaLimitError([...tableAssets(state.table,row).filter(asset=>asset.fieldId!==state.fieldId),...selected],limits,{model:cfg.model,scope:'model'});
+   if(error)throw new Error(error);
+   notify('正在添加素材…');
    const assets=[];
-   for(const file of files){
-    const extension=file.name.match(/\.(png|jpe?g|webp|mp4|webm|mov)$/i)?.[0].toLowerCase();if(!extension)throw new Error('请选择 PNG、JPG、WebP、MP4、WebM 或 MOV 文件');
+   for(const {file,extension,kind} of selected){
     const form=new FormData();form.append('image',file,crypto.randomUUID()+extension);form.append('type','input');form.append('subfolder','DAELAB/uploads');form.append('overwrite','false');
     const response=await uploadMedia(businessFetch,file,form,{signal:controller.signal});if(!response.ok)throw new Error(`上传失败（${response.status}），请重试`);
-    const result=await response.json();assets.push({filename:result.name,subfolder:result.subfolder||'',type:result.type||'input',kind:/\.(mp4|webm|mov)$/.test(extension)?'video':'image',name:file.name});
+    const result=await response.json();assets.push({filename:result.name,subfolder:result.subfolder||'',type:result.type||'input',kind,name:file.name});
    }
    if(disposed)return;
    if(state.currentId!==recordId||JSON.stringify(state.table.records.find(r=>r.id===recordId))!==snapshot)throw new Error('任务已变化，请重新添加素材');
@@ -331,7 +348,9 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
       const incoming=snapshot.assets||[];if(!incoming.length&&role!=='group')throw new Error('上游没有可用素材');
       if(incoming.some(asset=>asset.missing))throw new Error('素材组中有缺失素材，请补充后重试');
       let column=next.table.fields.find(f=>f.videoInput===input.name);if(!column)column=addField(next.table,{name:({first_frame:'输入首帧',last_frame:'输入尾帧',reference_images:'参考图片',reference_video:'参考视频',group:'素材组'})[role],type:'content',videoInput:input.name});
-      const old=target.values[column.id]||[];target.values[column.id]=incoming.map(a=>{const url=a.url||'/view?'+new URLSearchParams({filename:a.filename,subfolder:a.subfolder||'',type:a.type||'input'});if(!url.startsWith('/view?'))throw new Error('请连接本地 Comfy 素材');return {id:old.find(item=>item.url===url)?.id||uid(),kind:a.kind||'image',url,name:a.name||a.filename||'参考素材'};});
+      const old=target.values[column.id]||[],linked=incoming.map(a=>{const url=a.url||'/view?'+new URLSearchParams({filename:a.filename,subfolder:a.subfolder||'',type:a.type||'input'});if(!url.startsWith('/view?'))throw new Error('请连接本地 Comfy 素材');return {id:old.find(item=>item.url===url)?.id||uid(),kind:a.kind||'image',url,name:a.name||a.filename||'参考素材'};});
+      enforceMaterialLimits(target,[...tableAssets(next.table,target).filter(asset=>asset.fieldId!==next.fieldId&&asset.fieldId!==column.id),...linked]);
+      target.values[column.id]=linked;
       mergeLinkedTaskDuplicates(next.table,target,column);
       bindLinkedTaskReference(next.table,target,next.fieldId,cfg,column,{preserveMode:true});
      }
@@ -428,7 +447,10 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
    if(badge.textContent!==label)badge.textContent=label;
   }
   const locked=busy||!!node.mode||generation.submitting||changingType;
-  emptyMaterial.disabled=locked||!!uploadController||!row;
+  const uploadLimits=uploadMediaLimits(cachedMediaLimits()),materialAssets=row?tableAssets(state.table,row).filter(asset=>asset.fieldId!==state.fieldId):[],materialCounts=referenceMediaCounts(materialAssets);
+  emptyMaterial.disabled=locked||!!uploadController||!row||Boolean(uploadLimits&&uploadLimits.images?.max===0&&uploadLimits.videos?.max===0);
+  emptyMaterial.title=uploadLimits?`当前 ${materialCounts.images}/${uploadLimits.images?.max||0} 张图片，${materialCounts.videos}/${uploadLimits.videos?.max||0} 个视频；画布素材请连接 Slot`:'添加本地图片或视频；画布素材请连接 Slot';
+  picker.accept=[uploadLimits?.images?.max===0?'':'.png,.jpg,.jpeg,.webp',uploadLimits?.videos?.max===0?'':'.mp4,.webm,.mov'].filter(Boolean).join(',');
   root.dataset.kind=cfg?.kind||'video';typeTabs.setAttribute('aria-busy',String(changingType));for(const [kind,control] of typeButtons){control.disabled=locked||!row;control.setAttribute('aria-pressed',String(cfg?.kind===kind));}
   prompt.inert=locked;
   const sharedSettings=batchMode(),settingsLocked=locked||['paused','needs_recovery'].includes(generation.stateFor(row,state.fieldId)?.phase);

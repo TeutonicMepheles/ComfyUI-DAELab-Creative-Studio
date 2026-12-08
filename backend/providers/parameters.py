@@ -30,6 +30,7 @@ VIDEO_FILES = {
     'loras': 'minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors',
 }
 MODES = {'text2video': 0, 'singleImage2video': 1, 'lastImage2video': 1, 'frames2video': 2}
+MAX_MEDIA_REFERENCES = 32
 
 
 class StructuredPrompt(str):
@@ -40,7 +41,7 @@ class StructuredPrompt(str):
 
 
 def compile_segments(segments, media):
-    if not isinstance(segments, list) or not isinstance(media, list) or len(media) > 32:
+    if not isinstance(segments, list) or not isinstance(media, list) or len(media) > MAX_MEDIA_REFERENCES:
         raise InvalidInput('Invalid structured prompt or too many media references.')
     counts, numbered = {}, []
     for item in media:

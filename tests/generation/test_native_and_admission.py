@@ -172,6 +172,9 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cap['sampling'], {'sampler':'res_multistep','steps':20})
             self.assertEqual([props['width']['default'],props['height']['default'],props['duration']['default']],[512,288,2])
             self.assertFalse(props['turbo']['default']);self.assertEqual(props['width']['displayName'],'宽度')
+            self.assertEqual(cap['mediaLimits']['modes']['frames2video'],
+                             {'images': {'min': 2, 'max': 2}, 'videos': {'min': 0, 'max': 0}})
+            self.assertEqual(cap['mediaLimits']['total'], 32)
             provider.inventory.bindings['loras']={**bindings['video_vae'],'name':'turbo'}
             self.assertTrue((await provider.capabilities(VIDEO_MODEL))['schema']['properties']['turbo']['default'])
 

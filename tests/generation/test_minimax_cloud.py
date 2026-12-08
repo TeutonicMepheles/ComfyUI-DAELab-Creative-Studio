@@ -39,6 +39,8 @@ class MinimaxCloudTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caps['schema']['properties']['text2video_resolution']['enum'], ['768P', '2K'])
         self.assertNotIn('frames2video_ratio', caps['schema']['properties'])
         self.assertFalse(any('enableSound' in key for key in caps['schema']['properties']))
+        self.assertEqual(caps['mediaLimits']['modes']['mixed2video'],
+                         {'images': {'min': 0, 'max': 9}, 'videos': {'min': 0, 'max': 3}})
         prepared = self.provider.build(self.data('text2video'), [], 'new-request')
         inputs = prepared['graph']['generate']['inputs']
         self.assertEqual(inputs['model'], 'MiniMax H3')
