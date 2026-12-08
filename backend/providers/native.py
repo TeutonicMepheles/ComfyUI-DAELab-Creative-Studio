@@ -7,6 +7,7 @@ import uuid
 
 from ..contracts.errors import InvalidInput
 from .contracts import Observation, ProviderUnavailable, SubmissionRejected, SubmissionUncertain
+from .parameters import H3_REFERENCE_IMAGES, H3_REFERENCE_VIDEOS, QWEN_IMAGE_REFERENCES
 from .parameters import BASE_IMAGE_MODEL, BASE_REFERENCE_VIDEO_MODEL, BASE_VIDEO_MODEL, IMAGE_MODEL, VIDEO_MODEL, REFERENCE_VIDEO_MODEL, IMAGE_FILES, VIDEO_FILES, compile_segments, settings_for, image_graph, video_graph
 
 
@@ -113,7 +114,7 @@ class NativeProvider:
     supports_progress = True
     resource = 'native'
 
-    def __init__(self, kind, *, inventory, queue, media_input, reference=False, image_dimensions=None, image_profile="turbo", video_profile="turbo"):
+    def __init__(self, kind, *, inventory, queue, media_input, reference=False, prepare_video=None, image_dimensions=None, image_profile="turbo", video_profile="turbo"):
         if kind not in ('image', 'video'):
             raise InvalidInput('Unknown native output kind.')
         self.kind, self.inventory, self.queue, self.media_input = kind, inventory, queue, media_input
@@ -128,6 +129,7 @@ class NativeProvider:
         self.model = IMAGE_MODEL if kind == 'image' else VIDEO_MODEL
         if kind == 'image' and image_profile == 'base':
             self.id, self.model = 'local-qwen-image-base', BASE_IMAGE_MODEL
+        self.prepare_video = prepare_video
         self.reference = reference
         if reference:
             if kind != 'video':
@@ -139,19 +141,23 @@ class NativeProvider:
 
     def reference_modes(self):
         if self.reference:
-            return {'image2video': [1, 9]}
+            return {'image2video': [1, H3_REFERENCE_IMAGES], 'mixed2video': [1, H3_REFERENCE_IMAGES + H3_REFERENCE_VIDEOS]}
         if self.kind == 'video':
             return {'text2video': [0, 0], 'singleImage2video': [1, 1],
                     'lastImage2video': [1, 1], 'frames2video': [2, 2]}
         modes = {'text2image': [0, 0]}
         if {'LoadImage', 'ImageScale'}.issubset(self.inventory.node_types()):
-            modes['image2image'] = [1, 1]
+            modes['image2image'] = [1, QWEN_IMAGE_REFERENCES]
         return modes
 
     def reference_limits(self, model, mode):
         counts = self.reference_modes().get(mode)
         if counts is None or model != self.model:
             raise InvalidInput('本地模型不支持当前参考模式。')
+        if self.reference and mode == 'mixed2video':
+            return {'images': {'min': 0, 'max': H3_REFERENCE_IMAGES},
+                    'videos': {'min': 0, 'max': H3_REFERENCE_VIDEOS},
+                    'total': H3_REFERENCE_IMAGES + H3_REFERENCE_VIDEOS}
         return {'images': {'min': counts[0], 'max': counts[1]}, 'videos': {'min': 0, 'max': 0}}
 
     async def capabilities(self, model):
@@ -185,13 +191,7 @@ class NativeProvider:
         sample = graph.get('sample', {}).get('inputs', {})
         schedule = graph.get('schedule', {}).get('inputs', {})
         sampler = graph.get('sampler', {}).get('inputs', {})
-        media_limits = {
-            mode: {
-                'images': {'min': counts[0], 'max': counts[1]},
-                'videos': {'min': 0, 'max': 0},
-            }
-            for mode, counts in props['modeType']['items'].items()
-        }
+        media_limits = {mode: self.reference_limits(model, mode) for mode in props['modeType']['items']}
         return {'model': model, 'kind': kind, 'local': True, 'available': True,
                 'weightBinding': prepared['models'],
                 'sampling': {'sampler': sample.get('sampler_name', sampler.get('sampler_name')),
@@ -205,8 +205,12 @@ class NativeProvider:
         if config.get('model') != self.model or config.get('kind') != self.kind:
             raise InvalidInput('Local model identity or output kind does not match.')
         if self.reference:
-            if config.get('mode') != 'image2video' or not 1 <= len(media) <= 9 or any(item.get('kind') != 'image' for item in media):
-                raise InvalidInput('Local H3 Ref requires between 1 and 9 reference images.')
+            limits = self.reference_limits(self.model, config.get('mode'))
+            images = sum(item.get('kind') == 'image' for item in media)
+            videos = sum(item.get('kind') == 'video' for item in media)
+            if (not media or images + videos != len(media) or images > limits['images']['max']
+                    or videos > limits['videos']['max']):
+                raise InvalidInput('H3 Ref 需要参考素材；最多 9 张图片和 3 段视频。')
             if config.get('settings', {}).get('turbo', False):
                 raise InvalidInput('Local H3 Ref acceleration is not configured.')
         return self._prepare(data, media, request_id)
@@ -215,7 +219,7 @@ class NativeProvider:
         config = data['config']
         prompt = compile_segments(data.get('segments', []), media)
         reference_size = None
-        if self.kind == 'image' and config.get('settings', {}).get('ratio') == 'auto' and len(media) == 1 and media[0].get('kind') == 'image':
+        if self.kind == 'image' and config.get('settings', {}).get('ratio') == 'auto' and media and media[0].get('kind') == 'image':
             if self.image_dimensions is None:
                 raise InvalidInput('自动尺寸无法读取参考图，请选择固定比例。')
             reference_size = self.image_dimensions(media[0])
@@ -231,11 +235,27 @@ class NativeProvider:
             keys.discard('loras')
         models = self.inventory.descriptions(keys)
         names = {key: info['name'] for key, info in models.items()}
-        prepared_media = [{**item, 'native_input': self.media_input(item)} for item in media]
+        prepared_media = self.stage_references(media)
         prefix = 'daelab/creative-studio/' + hashlib.sha256(request_id.encode()).hexdigest()[:24]
         graph = image_graph(prompt, values, names, prefix, media=prepared_media, profile=self.image_profile) if self.kind == 'image' else video_graph(prompt, values, prepared_media, names, prefix, reference=self.reference, last_only=config.get('mode') == 'lastImage2video')
         return {'kind': self.kind, 'model': self.model, 'models': models, 'settings': values, 'graph': graph,
                 'native_task_id': str(uuid.uuid5(uuid.NAMESPACE_URL, 'creative-studio:' + request_id))}
+
+    def stage_references(self, media):
+        prepared = []
+        duration = 0
+        for item in media:
+            if self.reference and item.get('kind') == 'video':
+                if self.prepare_video is None:
+                    raise ProviderUnavailable('H3 参考视频读取器未配置。')
+                video = self.prepare_video(item)
+                duration += video['duration']
+                if duration > 15:
+                    raise InvalidInput('H3 参考视频合计时长最多 15 秒。')
+                prepared.append({**item, **video})
+            else:
+                prepared.append({**item, 'native_input': self.media_input(item)})
+        return prepared
 
     async def preflight(self, snapshot):
         await asyncio.to_thread(self.inventory.verify, snapshot['prepared']['models'], snapshot['prepared']['graph'])

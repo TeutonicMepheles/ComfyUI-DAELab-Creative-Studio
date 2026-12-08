@@ -1,7 +1,7 @@
 """Explicit dependency composition; importing or constructing never starts a model."""
 from .service import GenerationService
 from .admission import LocalAdmission
-from .media import read_frozen, stage_native_input, frozen_image_dimensions
+from .media import read_frozen, stage_native_input, frozen_image_dimensions, prepare_h3_video
 from ..providers.native import NativeProvider, ModelInventory
 from ..providers.qwen import QwenProvider, LoopbackOllama
 from ..providers.native_text import NativeTextProvider
@@ -30,7 +30,8 @@ def assemble_generation(core, *, native_queue=None, model_bindings=None, node_ty
         for family in ('video_high', 'video_reference_high', 'video_base', 'video_reference_base'):
             if family not in (model_bindings or {}):
                 continue
-            provider = FlexVideoProvider(reference=family.startswith('video_reference'), low=family.endswith('_base'),
+            provider = FlexVideoProvider(prepare_video=lambda item: prepare_h3_video(core.assets, item),
+                reference=family.startswith('video_reference'), low=family.endswith('_base'),
                 inventory=ModelInventory(model_bindings[family], node_types, resolve_model), queue=native_queue,
                 media_input=lambda item: stage_native_input(core.assets, item))
             providers[provider.id] = provider
@@ -46,6 +47,7 @@ def assemble_generation(core, *, native_queue=None, model_bindings=None, node_ty
             inventory = ModelInventory((model_bindings or {}).get(binding_kind, {}), node_types, resolve_model)
             provider = NativeProvider(kind, inventory=inventory, queue=native_queue,
                                       media_input=lambda item: stage_native_input(core.assets, item), reference=reference,
+                                      prepare_video=lambda item: prepare_h3_video(core.assets, item),
                                       image_dimensions=lambda item: frozen_image_dimensions(core.assets, item), image_profile=image_profile, video_profile=video_profile)
             providers[provider.id] = provider
     return GenerationService(core.jobs, core.assets, providers=providers, admission=admission, resources=core.resources)

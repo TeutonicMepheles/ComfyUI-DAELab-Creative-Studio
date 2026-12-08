@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "7b0a7e258f219d50ab814de94ff83f77ccc4a78a344778aa1fecd8f24fb8542b",
+  "sourceFingerprint": "4f7c918dcc22bf9da654829c39891381ed98b7e471b3d0887107a893cd391697",
   "files": [
     {
       "path": "AGENTS.md",
@@ -520,7 +520,7 @@
     },
     {
       "path": "features/generation/README.md",
-      "sha256": "5152f72e677ed0c30f849edc367561e6e7cf06b75e4dbebd7b3475dbc7380924"
+      "sha256": "fdf9300902631696d96b72cf28f5f891b4bd45afa54d1b709269028923acd12c"
     },
     {
       "path": "features/generation/control_labels.js",
@@ -560,7 +560,7 @@
     },
     {
       "path": "features/generation/table_generation_model.mjs",
-      "sha256": "50939d0a9e7fed43ada7d751e1c65f3e001154cc887a1790d0acf5483971a871"
+      "sha256": "4e25dbfa42fcd5ca8b184747542b4fb2d39e054f4aac29319126688ddabb8a86"
     },
     {
       "path": "features/generation/table_generation_panel.mjs",
@@ -636,7 +636,7 @@
     },
     {
       "path": "features/models/model_notes.js",
-      "sha256": "d7e658d234f258d17e7128f4ed85282af03eb18970233dbca42a2f84c9918400"
+      "sha256": "cf6b79a483141729a3d09e16507038165b9172065e835f7b4affcc68aea0d1ea"
     },
     {
       "path": "features/models/model_scan_api.mjs",
@@ -1224,7 +1224,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "047177092341e05a427574be3c18eb5743a0e809eb25c2cbfab713de9969ff51"
+      "sha256": "111536cb00297a91bf0b77c8c2c43cdf1cee908f1161ccfd2bec380c3830cfd6"
     },
     {
       "path": "integrations/comfyui/media_exports.js",

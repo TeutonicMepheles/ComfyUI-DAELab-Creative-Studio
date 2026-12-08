@@ -2,4 +2,4 @@
 export const STUDIO_VERSION = '0.1.0-dev.0';
 export const STUDIO_API_VERSION = 1;
 // Replaced in compiled output by tools/build.mjs using the complete source tree.
-export const FRONTEND_BUILD_ID = '7b0a7e258f219d50ab814de94ff83f77ccc4a78a344778aa1fecd8f24fb8542b';
+export const FRONTEND_BUILD_ID = '4f7c918dcc22bf9da654829c39891381ed98b7e471b3d0887107a893cd391697';

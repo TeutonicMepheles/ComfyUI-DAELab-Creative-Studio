@@ -42,9 +42,20 @@ class QwenReferenceTests(unittest.TestCase):
         self.assertEqual(graph['sample']['inputs']['latent_image'], ['condition', 2])
         self.assertNotIn('latent', graph)
 
+    def test_all_ten_images_reach_ordered_encoder_slots_for_both_profiles(self):
+        media = [{'kind': 'image', 'native_input': f'{i}.png'} for i in range(10)]
+        values = settings_for('image', 'image2image', {}, media)
+        for profile in ('base', 'turbo'):
+            graph = image_graph('combine', values, IMAGE_FILES, 'test', media=media, profile=profile)
+            condition = graph['condition']['inputs']
+            self.assertEqual(condition['images.image_1'], ['reference_size', 0])
+            for i in range(2, 11):
+                node_id, _ = condition[f'images.image_{i}']
+                self.assertEqual(graph[node_id]['inputs']['image'], f'{i-1}.png')
+
     def test_wrong_modes_counts_and_media_never_silently_become_text_generation(self):
         for mode, media in [('image2image', []), ('image2image', [{'kind': 'video'}]),
-                            ('image2image', [{'kind': 'image'}] * 2),
+                            ('image2image', [{'kind': 'image'}] * 11),
                             ('text2image', [{'kind': 'image'}]), ('unknown', [])]:
             with self.subTest(mode=mode, media=media), self.assertRaises(InvalidInput):
                 settings_for('image', mode, {}, media)
@@ -63,9 +74,9 @@ class QwenCapabilityTests(unittest.IsolatedAsyncioTestCase):
         def stage(_): raise AssertionError('capabilities must not stage media')
         provider = NativeProvider('image', inventory=Inventory(), queue=Queue(), media_input=stage)
         cap = await provider.capabilities(IMAGE_MODEL)
-        self.assertEqual(cap['schema']['properties']['modeType']['items']['image2image'], [1, 1])
+        self.assertEqual(cap['schema']['properties']['modeType']['items']['image2image'], [1, 10])
         self.assertEqual(cap['mediaLimits']['modes']['image2image'],
-                         {'images': {'min': 1, 'max': 1}, 'videos': {'min': 0, 'max': 0}})
+                         {'images': {'min': 1, 'max': 10}, 'videos': {'min': 0, 'max': 0}})
         nodes.clear()
         cap = await provider.capabilities(IMAGE_MODEL)
         self.assertNotIn('image2image', cap['schema']['properties']['modeType']['items'])

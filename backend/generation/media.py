@@ -74,12 +74,16 @@ def image_data_reference(assets, value):
     return {'reference_id': _publish(assets, relative, content, kind='image', provenance={'origin': 'canvas-reference'})['reference_id']}
 
 
-def read_frozen(assets, item):
+def _frozen_path(assets, item):
     checked = assets.validate_reference(item['reference_id'])
     if not checked['usable'] or checked['root_key'] != 'frozen' or checked['content_sha256'] != item['sha256']:
         raise Conflict('Frozen task input changed or disappeared.')
     file, _ = assets.resolve_reference('frozen', checked['relative_path'])
-    return file.read_bytes()
+    return file
+
+
+def read_frozen(assets, item):
+    return _frozen_path(assets, item).read_bytes()
 
 
 def frozen_image_dimensions(assets, item):
@@ -111,3 +115,18 @@ def stage_native_input(assets, item):
 def stage_prepared_image(assets, item, content):
     name = 'daelab/creative-studio/prepared/' + hashlib.sha256(content).hexdigest() + '.png'
     return _publish(assets, name, content, kind='image', provenance={'source_reference_id': item['reference_id']})['relative_path']
+
+def prepare_h3_video(assets, item):
+    """Supply the 24 fps frames expected by H3 while retaining a clip's soundtrack."""
+    from ..media.h3_reference_video import inspect_h3_clip, convert_h3_clip
+
+    source_path = _frozen_path(assets, item)
+    duration, has_audio, is_24fps = inspect_h3_clip(source_path)
+    if is_24fps:
+        path = stage_native_input(assets, item)
+    else:
+        converted = convert_h3_clip(source_path)
+        relative = 'daelab/creative-studio/prepared/' + hashlib.sha256(converted).hexdigest() + '.mp4'
+        path = _publish(assets, relative, converted, kind='video',
+                        provenance={'source_reference_id': item['reference_id']})['relative_path']
+    return {'native_input': path, 'duration': duration, 'has_audio': has_audio}

@@ -3,11 +3,12 @@ export interface ModelNoteCapability {
  sampling?: {sampler?: string; steps?: number; turboSteps?:number};
  schema?: {properties?: {modeType?: {items?: Record<string,unknown>}}};
  modes?: string[];
+ mediaLimits?: {modes?: Record<string,{images?:{max:number};videos?:{max:number}}>};
  maxOutputTokens?: number;
 }
 export interface ModelNoteEntry { capability?: ModelNoteCapability | null }
 
-const modes:Record<string,string>={text2video:'文生视频',singleImage2video:'首帧',frames2video:'首尾帧',image2video:'图片参考',mixed2video:'混合参考',text2image:'文生图',image2image:'图片参考',reverse:'图片反推',polish:'文本润色'};
+const modes:Record<string,string>={text2video:'文生视频',singleImage2video:'首帧',lastImage2video:'尾帧',frames2video:'首尾帧',image2video:'图片参考',mixed2video:'混合参考',text2image:'文生图',image2image:'图片参考',reverse:'图片反推',polish:'文本润色'};
 function precision(name:string){return [...new Set(name.toUpperCase().match(/Q\d+_K(?:_[MSL])?|NVFP4|INT8|BF16|FP16|FP32|W\d+A\d+|AWQ/g)||[])].join(' / ');}
 /** Only verified capability fields contribute; labels and tier names are not evidence. */
 export function modelNoteText(entry:ModelNoteEntry|null|undefined):string {
@@ -26,6 +27,11 @@ export function modelNoteText(entry:ModelNoteEntry|null|undefined):string {
  const items=c.schema?.properties?.modeType?.items;
  if(items)for(const [mode,range] of Object.entries(items)){
   if(!modes[mode])continue;
+  const limit=c.mediaLimits?.modes?.[mode];
+  if(mode==='mixed2video'&&limit?.videos?.max){
+   lines.push(`${modes[mode]} 最多 ${limit.images?.max??0} 张图片、${limit.videos.max} 段视频`);
+   continue;
+  }
   const r=Array.isArray(range)&&range.length===2&&range.every(n=>typeof n==='number')?range as number[]:null;
   lines.push(modes[mode]+(r&&(r[1]??0)>0?` ${r[0]===r[1]?r[0]:r.join('–')} 图`:''));
  }

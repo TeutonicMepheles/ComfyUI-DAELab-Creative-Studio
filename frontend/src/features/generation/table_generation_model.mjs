@@ -45,7 +45,7 @@ export function mediaLimitsForMode(limits,mode){
 // Image tasks infer text-to-image or image editing from the attached images.
 export function taskMediaMode(config, limits){
  if(config?.kind==='image')return limits?.modes?.image2image?'image2image':'text2image';
- if(config?.mode==='image2video'&&!limits?.modes?.image2video&&limits?.modes?.mixed2video)return 'mixed2video';
+ if(config?.mode==='image2video'&&limits?.modes?.mixed2video&&(!limits.modes.image2video||isLocalVideoModel(config.model)))return 'mixed2video';
  return config?.mode;
 }
 export function referenceMediaCounts(assets){
@@ -346,7 +346,7 @@ export function generationInput(table,fieldId,recordId,{allowEmptyPrompt=false,a
  const localRef=isLocalVideoModel(config.model)&&config.model.includes('H3 Ref');
  const localFL=isLocalVideoModel(config.model)&&!localRef;
  if(localFL&&config.mode!=='omni2video'&&!LOCAL_VIDEO_MODES.includes(config.mode))throw new Error('本地 H3 FL 仅支持文字或首尾帧输入，请重新选择生成方式');
- if(localRef&&!['omni2video','image2video'].includes(config.mode))throw new Error('本地 H3 Ref 仅支持图片参考，请切换到「全能参考」并添加图片');
+ if(localRef&&!['omni2video','mixed2video','image2video'].includes(config.mode))throw new Error('本地 H3 Ref 需要参考素材，请切换到「全能参考」并添加图片或视频');
  if(generationFrameRoles(config).length&&document.segments.some(s=>s.type==='ref'))throw new Error('首帧／首尾帧模式不能在提示词中 @ 素材，请移除正文素材引用，并通过帧选择入口填入图片');
  if(!allowEmptyPrompt&&!document.segments.some(s=>s.type==='ref'||s.text?.trim()))throw new Error('本行提示词为空');
  if(isLocalVideoModel(config.model)&&LOCAL_VIDEO_MODES.includes(config.mode)&&document.segments.some(s=>s.type==='ref'))throw new Error('本地 H3 FL 的当前方式不接受正文图片引用；请移除正文素材引用，需要图片时明确选择首帧／首尾帧并填入对应图片');
@@ -388,17 +388,17 @@ export function generationInput(table,fieldId,recordId,{allowEmptyPrompt=false,a
    }else config.mode='singleImage2video';
   }
  }
- if(localRef&&!assets.length)throw new Error(config.model+' 需要图片参考，当前没有参考图片。请至少添加一张图片。');
+ if(localRef&&!assets.length)throw new Error(config.model+' 需要参考素材。请至少添加一张图片或一段视频。');
  if(config.mode==='omni2video'){
-  config.mode=!assets.length?'text2video':localRef||videoModes&&!('mixed2video' in videoModes)&&'image2video' in videoModes?'image2video':'mixed2video';
+  config.mode=!assets.length?'text2video':videoModes&&!('mixed2video' in videoModes)&&'image2video' in videoModes?'image2video':'mixed2video';
  }
+ if(localRef&&config.mode==='image2video'&&(!videoModes||videoModes.mixed2video)&&assets.some(asset=>asset.kind==='video'))config.mode='mixed2video';
  if(config.mode==='image2video'&&videoModes?.mixed2video&&!videoModes.image2video)config.mode='mixed2video';
  const nonImage=config.mode==='image2video'&&(localRef||videoModes&&!('mixed2video' in videoModes))&&assets.find(a=>a.kind!=='image');
  if(nonImage){
   const kind=nonImage.kind;
   throw new Error(config.model+' 的图片参考中含有'+({video:'视频',audio:'音频'}[kind]||'非图片')+'素材。请移除该素材或替换为图片。');
  }
- if(localRef&&assets.length>9)throw new Error(config.model+' 最多支持 9 张参考图片，当前有 '+assets.length+' 张。请移除 '+(assets.length-9)+' 张。');
  if(config.kind==='video'&&videoModes&&!Object.hasOwn(videoModes,config.mode))throw new Error(unsupportedVideoInput(config,videoModes));
  if(automaticImage)config.mode=assets.length?'image2image':'text2image';
  const limitError=mediaLimitError(assets,declaredLimits,{model:config.model,mode:config.mode});
