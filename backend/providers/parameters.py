@@ -15,6 +15,10 @@ VIDEO_MODEL = 'MiniMax H3 FL（本地）'
 REFERENCE_VIDEO_MODEL = 'MiniMax H3 Ref（本地）'
 BASE_VIDEO_MODEL = 'MiniMax H3 FL 低配（本地）'
 BASE_REFERENCE_VIDEO_MODEL = 'MiniMax H3 Ref 低配（本地）'
+QWEN_IMAGE_REFERENCES = 10
+H3_REFERENCE_IMAGES = 9
+H3_REFERENCE_VIDEOS = 3
+
 QWEN_MODEL = 'qwen3.5:9b-q4_K_M'
 IMAGE_FILES = {
     'diffusion_models': 'qwen_image_2.1_turbo_int8_convrot.safetensors',
@@ -30,7 +34,6 @@ VIDEO_FILES = {
     'loras': 'minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors',
 }
 MODES = {'text2video': 0, 'singleImage2video': 1, 'lastImage2video': 1, 'frames2video': 2}
-MAX_MEDIA_REFERENCES = 32
 
 
 class StructuredPrompt(str):
@@ -41,8 +44,8 @@ class StructuredPrompt(str):
 
 
 def compile_segments(segments, media):
-    if not isinstance(segments, list) or not isinstance(media, list) or len(media) > MAX_MEDIA_REFERENCES:
-        raise InvalidInput('Invalid structured prompt or too many media references.')
+    if not isinstance(segments, list) or not isinstance(media, list):
+        raise InvalidInput('Invalid structured prompt or media list.')
     counts, numbered = {}, []
     for item in media:
         kind = item['kind']
@@ -81,8 +84,9 @@ def settings_for(kind, mode, settings, media, *, reference_size=None):
     if kind == 'image':
         if (mode not in ('text2image', 'image2image')
                 or mode == 'text2image' and media
-                or mode == 'image2image' and (len(media) != 1 or media[0].get('kind') != 'image')):
-            raise InvalidInput('Local Qwen requires no references for text2image or exactly one image for image2image.')
+                or mode == 'image2image' and (not 1 <= len(media) <= QWEN_IMAGE_REFERENCES
+                                             or any(item.get('kind') != 'image' for item in media))):
+            raise InvalidInput('Local Qwen requires no references for text2image or 1–10 images for image2image.')
         allowed = {'width', 'height', 'seed', 'ratio'}
         values = {'width': 1024, 'height': 1024, 'seed': -1, **settings}
         if 'ratio' in settings:
@@ -138,6 +142,11 @@ def image_graph(text, values, files, prefix, *, media=(), profile="turbo"):
         condition = graph['condition']['inputs']
         del condition['images']
         condition.update({'images.image_1': ['reference_size', 0], 'vae': ['vae', 0], 'resolution': 0})
+        # Only the first reference fixes the output geometry. Keep the others' aspect ratios.
+        for index, item in enumerate(media[1:], start=2):
+            key = f'reference_{index}'
+            graph[key] = node('LoadImage', image=item['native_input'])
+            condition[f'images.image_{index}'] = [key, 0]
         graph['sample']['inputs']['latent_image'] = ['condition', 2]
         del graph['latent']
     return graph
@@ -171,7 +180,8 @@ def video_graph(text, values, media, files, prefix, *, reference=False, last_onl
     length = max(5, round(values['duration'] * 24))
     length += (5 - length % 17) % 17
     for span in reversed(text.reference_spans):
-        text = text[:span['start']] + f"<Picture {span['index']}>" + text[span['end']:]
+        label = 'Video' if span['kind'] == 'video' else 'Picture'
+        text = text[:span['start']] + f"<{label} {span['index']}>" + text[span['end']:]
     def node(kind, **inputs):
         return dict(class_type=kind, inputs=inputs)
     graph = {
@@ -195,11 +205,25 @@ def video_graph(text, values, media, files, prefix, *, reference=False, last_onl
     if reference:
         graph['condition']['class_type'] = 'MiniMaxH3ReferenceToVideo'
         graph['condition']['inputs']['ref_image_size'] = 'match'
+    image_index = video_index = 0
     for index, item in enumerate(media):
+        if reference and item['kind'] == 'video':
+            name = f'video_reference_{video_index}'
+            components = name + '_components'
+            graph[name] = node('LoadVideo', file=item['native_input'])
+            graph[components] = node('GetVideoComponents', video=[name, 0])
+            inputs = graph['condition']['inputs']
+            inputs[f'ref_videos.ref_video_{video_index}'] = [components, 0]
+            if item['has_audio']:
+                inputs[f'ref_video_audios.ref_video_audio_{video_index}'] = [components, 1]
+                inputs['audio_vae'] = ['audio_vae', 0]
+            video_index += 1
+            continue
         if reference:
             name = f'reference_{index}'
             graph[name] = node('LoadImage', image=item['native_input'])
-            graph['condition']['inputs'][f'ref_images.ref_image_{index}'] = [name, 0]
+            graph['condition']['inputs'][f'ref_images.ref_image_{image_index}'] = [name, 0]
+            image_index += 1
             continue
         name = 'last_frame' if last_only or index else 'first_frame'
         graph[name] = node('LoadImage', image=item['native_input'])

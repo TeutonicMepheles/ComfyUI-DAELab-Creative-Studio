@@ -22,9 +22,9 @@ binding and the official non-thinking template. Only that profile fixes MTP off;
 PE and Ollama are unchanged. See the
 [27B source record](../../docs/validation/NATIVE_27B_SOURCE_20261105.md).
 
-Local Qwen image2image accepts one frozen image. The same image_graph stages it,
+Local Qwen image2image accepts 1–10 ordered frozen images. The graph takes the first image,
 scales it to the explicit width/height without cropping, and passes image and VAE
-to TextEncodeQwenImage21. Sampling uses that encoder's reference latent. Width and
+to TextEncodeQwenImage21. Additional references use separate encoder slots and preserve their aspect ratios. Sampling uses that encoder's reference latent. Width and
 height therefore also determine reference scaling; select the reference aspect
 ratio to avoid stretching. Text2image retains its original graph and settings.
 The reference mode is offered only when LoadImage and ImageScale are installed.
@@ -55,7 +55,6 @@ python -m unittest discover -s tests/evals -p "test_*.py" -v
 
 Capability responses expose verified binding names/hashes, sampling parameters and
 mode-specific `mediaLimits` for model notes and input controls. `mediaLimits` uses the
-actual provider graph or installed official-node slots; the shared 32-item request cap
-is published separately. Responses omit local paths and do not load or execute a
+actual provider graph or installed official-node slots. A combined cap is optional. Responses omit local paths and do not load or execute a
 generation merely to render a note. The frontend omits unknown precision fields rather
 than inferring them from tier labels.

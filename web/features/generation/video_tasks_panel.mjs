@@ -15,7 +15,7 @@ import {createTextSide} from '../../ui/text_side.mjs';
 import {isTableSource,readTableSnapshot,previewTableRow,writeTablePrompts,deselectTableRow} from '../../application/table_exchange.mjs';
 import {effectivePrompt,toColumnPrompt,promptContent} from '../prompt/table_prompt_template.mjs';
 import {tableAssets,promptText} from '../prompt/table_prompt_model.mjs';
-import {rowGenerationConfig,setRowGenerationConfig,promptColumns,syncGenerationFrameTags,generationFrames,generationInput,isComfyGenerationModel,mediaLimitError,referenceMediaCounts,uploadMediaLimits} from './table_generation_model.mjs';
+import {rowGenerationConfig,setRowGenerationConfig,promptColumns,syncGenerationFrameTags,generationFrames,generationInput,isComfyGenerationModel,mediaLimitError,referenceMediaCounts,mediaLimitsForMode,taskMediaMode} from './table_generation_model.mjs';
 import {videoResultAssets} from './libtv_video_model.mjs';
 import {addField,uid,normalizeTable} from '../../application/table_model.mjs';
 import {fillMaterialCell,removeMaterialItem} from '../../application/table_material_columns.mjs';
@@ -144,7 +144,9 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
  function enforceMaterialLimits(row,assets){
   const cfg=row&&rowGenerationConfig(row,state.fieldId,field().generation),limits=cachedMediaLimits(cfg?.model);
   if(!cfg||!limits)throw new Error('模型限制尚未读取完成，请等待模型检测后再添加素材');
-  const error=mediaLimitError(assets,limits,{model:cfg.model,scope:'model'});
+  const mode=taskMediaMode(cfg,limits);
+  if(!mediaLimitsForMode(limits,mode))throw new Error('模型未声明当前生成方式的参考素材数量');
+  const error=mediaLimitError(assets,limits,{model:cfg.model,mode});
   if(error)throw new Error(error);
  }
  function acceptMaterials(key,collection,{replace=true}={}){
@@ -152,10 +154,10 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
   if(node.mode||generation.submitting||active(row))throw new Error('请先中止当前生成');
   const existing=tableAssets(state.table,row),assets=replace?collection.assets:collection.assets.filter(asset=>!existing.some(old=>asset.nodeId&&old.sourceNodeId===asset.nodeId||old.url==='/view?'+new URLSearchParams({filename:asset.filename,subfolder:asset.subfolder||'',type:asset.type||'input'})));
   if(!assets.length)return;
-  enforceMaterialLimits(row,replace?assets:[...existing.filter(asset=>asset.fieldId!==state.fieldId),...assets]);
   editor.change(t=>{
    const target=t.fields.find(f=>!f.readonly&&['content','assets'].includes(f.type))||addField(t,{name:'参考素材',type:'content'});if(replace)t.records.find(record=>record.id===key).values[target.id]=[];fillMaterialCell(t,key,target.id,{...collection,assets});
    const row=t.records.find(r=>r.id===key),cfg=rowGenerationConfig(row,state.fieldId,field().generation);
+   enforceMaterialLimits(row,tableAssets(t,row).filter(asset=>asset.fieldId!==state.fieldId));
    bindLinkedTaskReference(t,row,state.fieldId,cfg,target,{preserveMode:true});
   });
  }
@@ -166,9 +168,10 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
    const capability=await catalogModelCapabilities(cfg);if(disposed)return;
    if(JSON.stringify(state.table.records.find(r=>r.id===recordId))!==snapshot||config()?.model!==cfg.model)throw new Error('任务或模型已变化，请重新添加素材');
    const limits=capability?.mediaLimits;
-   if(!limits)throw new Error('模型未声明参考素材数量，未执行上传');
+   const mode=taskMediaMode(cfg,limits);
+   if(!mediaLimitsForMode(limits,mode))throw new Error('模型未声明当前生成方式的参考素材数量，未执行上传');
    const selected=files.map(file=>{const extension=file.name.match(/\.(png|jpe?g|webp|mp4|webm|mov)$/i)?.[0].toLowerCase();if(!extension)throw new Error('请选择 PNG、JPG、WebP、MP4、WebM 或 MOV 文件');return {file,extension,kind:/\.(mp4|webm|mov)$/.test(extension)?'video':'image'};});
-   const error=mediaLimitError([...tableAssets(state.table,row).filter(asset=>asset.fieldId!==state.fieldId),...selected],limits,{model:cfg.model,scope:'model'});
+   const error=mediaLimitError([...tableAssets(state.table,row).filter(asset=>asset.fieldId!==state.fieldId),...selected],limits,{model:cfg.model,mode});
    if(error)throw new Error(error);
    notify('正在添加素材…');
    const assets=[];
@@ -349,9 +352,9 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
       if(incoming.some(asset=>asset.missing))throw new Error('素材组中有缺失素材，请补充后重试');
       let column=next.table.fields.find(f=>f.videoInput===input.name);if(!column)column=addField(next.table,{name:({first_frame:'输入首帧',last_frame:'输入尾帧',reference_images:'参考图片',reference_video:'参考视频',group:'素材组'})[role],type:'content',videoInput:input.name});
       const old=target.values[column.id]||[],linked=incoming.map(a=>{const url=a.url||'/view?'+new URLSearchParams({filename:a.filename,subfolder:a.subfolder||'',type:a.type||'input'});if(!url.startsWith('/view?'))throw new Error('请连接本地 Comfy 素材');return {id:old.find(item=>item.url===url)?.id||uid(),kind:a.kind||'image',url,name:a.name||a.filename||'参考素材'};});
-      enforceMaterialLimits(target,[...tableAssets(next.table,target).filter(asset=>asset.fieldId!==next.fieldId&&asset.fieldId!==column.id),...linked]);
       target.values[column.id]=linked;
       mergeLinkedTaskDuplicates(next.table,target,column);
+      enforceMaterialLimits(target,tableAssets(next.table,target).filter(asset=>asset.fieldId!==next.fieldId));
       bindLinkedTaskReference(next.table,target,next.fieldId,cfg,column,{preserveMode:true});
      }
     });
@@ -447,7 +450,9 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
    if(badge.textContent!==label)badge.textContent=label;
   }
   const locked=busy||!!node.mode||generation.submitting||changingType;
-  const uploadLimits=uploadMediaLimits(cachedMediaLimits()),materialAssets=row?tableAssets(state.table,row).filter(asset=>asset.fieldId!==state.fieldId):[],materialCounts=referenceMediaCounts(materialAssets);
+  const limits=cachedMediaLimits(),mode=taskMediaMode(cfg,limits),uploadLimits=mediaLimitsForMode(limits,mode);
+  const materialAssets=row?tableAssets(state.table,row).filter(asset=>asset.fieldId!==state.fieldId):[],materialCounts=referenceMediaCounts(materialAssets);
+  const materialError=cfg&&mediaLimitError(materialAssets,limits,{model:cfg.model,mode});
   emptyMaterial.disabled=locked||!!uploadController||!row||Boolean(uploadLimits&&uploadLimits.images?.max===0&&uploadLimits.videos?.max===0);
   emptyMaterial.title=uploadLimits?`当前 ${materialCounts.images}/${uploadLimits.images?.max||0} 张图片，${materialCounts.videos}/${uploadLimits.videos?.max||0} 个视频；画布素材请连接 Slot`:'添加本地图片或视频；画布素材请连接 Slot';
   picker.accept=[uploadLimits?.images?.max===0?'':'.png,.jpg,.jpeg,.webp',uploadLimits?.videos?.max===0?'':'.mp4,.webm,.mov'].filter(Boolean).join(',');
@@ -464,7 +469,7 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
   run.disabled=!row||!!node.mode||generation.submitting||changingType||!!inputError&&!busy||recoveryBlocked;
   if(recoveryBlocked)run.title=receipt.recovery.message||generationErrorText(receipt.recovery.reason);
 
-  status.textContent=inputError||notice||(receipt&&(receipt.phase!=='complete'||receipt.error)?(phases[receipt.phase]||receipt.phase)+(receipt.error?' · '+generationErrorText(receipt.error):''):'')+(recoveryBlocked?' · '+(receipt.recovery.message||generationErrorText(receipt.recovery.reason)):'');status.hidden=!status.textContent;
+  status.textContent=inputError||materialError||notice||(receipt&&(receipt.phase!=='complete'||receipt.error)?(phases[receipt.phase]||receipt.phase)+(receipt.error?' · '+generationErrorText(receipt.error):''):'')+(recoveryBlocked?' · '+(receipt.recovery.message||generationErrorText(receipt.recovery.reason)):'');status.hidden=!status.textContent;
  }
  async function runTask(){
   syncSource();

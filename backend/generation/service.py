@@ -250,8 +250,22 @@ class GenerationService:
                 provider = self.provider(provider_id)
                 (await complete_blocking(self.check_available, provider))
                 media_items = data.get('assets', [])
-                if not isinstance(media_items, list) or len(media_items) > 32:
-                    raise InvalidInput('Task has too many or invalid reference assets.')
+                if not isinstance(media_items, list):
+                    raise InvalidInput('Task references must be a list.')
+                if media_items and hasattr(provider, 'reference_limits'):
+                    config = data['config']
+                    limits = await complete_blocking(provider.reference_limits, config['model'], config.get('mode'))
+                    # A stored reference may lack a kind until it is frozen. Build rechecks the resolved media.
+                    maximum = limits['images']['max'] + limits['videos']['max']
+                    maximum = min(maximum, limits.get('total', maximum))
+                    if len(media_items) > maximum:
+                        raise InvalidInput(f'{config["model"]} 的当前模式最多接收 {maximum} 项参考素材。')
+                    for kind, label in [('image', '图片'), ('video', '视频')]:
+                        count = sum(isinstance(item, dict) and item.get('kind') == kind for item in media_items)
+                        if count > limits[kind + 's']['max']:
+                            raise InvalidInput(f'{config["model"]} 的当前模式最多接收 {limits[kind + "s"]["max"]} 个{label}参考。')
+                elif 'config' not in data and len(media_items) > 1:
+                    raise InvalidInput('Text tasks accept at most one reference image.')
                 media = [await complete_blocking(freeze_reference, self.assets, value) for value in media_items]
                 prepared = await complete_blocking(provider.build, data, media, request_id)
                 snapshot = {'version': 1, 'preparation': 'ready', 'requestFingerprint': request_fingerprint, 'resource': provider.resource,

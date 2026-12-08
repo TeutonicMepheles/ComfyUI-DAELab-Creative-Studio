@@ -97,6 +97,37 @@ class SeedanceTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(f'model.reference_{kind}s.{kind}_{maximum}', graph['generate']['inputs'])
         await self.authorized(check)
 
+    async def test_seedance_25_full_reference_batch_preserves_every_native_input(self):
+        definition = schema(NODES['mixed2video'])
+        selected = definition['required']['model'][1]['options'][0]['inputs']['required']
+        for kind, count in [('image', 30), ('video', 10)]:
+            selected[f'reference_{kind}s'][1]['template']['names'] = [f'{kind}_{i+1}' for i in range(count)]
+        self.provider.schema = lambda name: definition if name == NODES['mixed2video'] else schema(name)
+        self.provider.media_input = lambda item: 'sample.png' if item['kind'] == 'image' else 'sample.mp4'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'input').mkdir()
+            core = CoreServices(root / 'user', root / 'input', root / 'output')
+            for filename in ('sample.png', 'sample.mp4'):
+                (root / 'input' / filename).write_bytes(filename.encode())
+            service = GenerationService(core.jobs, core.assets, providers={self.provider.id: self.provider})
+            service.enabled_remote_providers.add(self.provider.id)
+            for images, videos in [(30, 3), (30, 10), (31, 0), (0, 11)]:
+                data = self.input()
+                data['assets'] = ([{'kind': 'image', 'url': '/view?filename=sample.png'}] * images
+                                  + [{'kind': 'video', 'url': '/view?filename=sample.mp4'}] * videos)
+                data['segments'] = [{'type': 'asset', 'index': len(data['assets']) - 1}]
+                batch = [{'requestId': f'boundary-{images}-{videos}', 'input': data, 'source': {}}]
+                if images > 30 or videos > 10:
+                    with self.assertRaises(InvalidInput):
+                        await self.authorized(lambda: service.prepare_batch(batch))
+                    continue
+                job, = await self.authorized(lambda: service.prepare_batch(batch))
+                inputs = job['snapshot']['prepared']['graph']['generate']['inputs']
+                self.assertEqual(inputs['model.reference_images.image_30'], ['reference_29', 0])
+                self.assertEqual(inputs[f'model.reference_videos.video_{videos}'], [f'reference_{images+videos-1}', 0])
+                self.assertEqual(inputs['model.prompt'], f'Video {videos}')
+
     async def test_frames_use_first_last_slots_and_video_cannot_silently_become_a_frame(self):
         async def check():
             data = self.input('frames2video'); data['segments'] = [{'type': 'text', 'text': 'frame test'}]
@@ -130,7 +161,7 @@ class SeedanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(caps['schema']['properties']['modeType']['items']), list(NODES))
         self.assertTrue(caps['schema']['config']['strictModes'])
         self.assertNotIn('frames2video_ratio', caps['schema']['properties'])
-        self.assertEqual(caps['mediaLimits']['total'], 32)
+        self.assertNotIn('total', caps['mediaLimits'])
         self.assertEqual(caps['mediaLimits']['modes']['text2video'],
                          {'images': {'min': 0, 'max': 0}, 'videos': {'min': 0, 'max': 0}})
         self.assertEqual(caps['mediaLimits']['modes']['frames2video'],

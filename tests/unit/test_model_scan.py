@@ -29,6 +29,16 @@ class FakeFolderPaths:
 
 
 class ModelScanDiscoveryTests(unittest.TestCase):
+    def test_manifest_gguf_at_encoder_root_before_gguf_loader_registration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            model = Path(tmp) / 'encoder.gguf'
+            model.write_bytes(b'ggml')
+            folder = FakeFolderPaths({'text_encoders': {model.name: (str(model), 4)}})
+            entry = dict(family='image', category='text_encoders', name=model.name)
+            with patch.object(folder, 'get_filename_list', return_value=[]):
+                candidates = discover(folder, [entry])
+            self.assertEqual(candidates['image', 'text_encoders'][0]['path'], str(model))
+
     def test_generation_menu_checks_only_supported_local_files_in_its_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -86,7 +86,15 @@ def discover(folder_paths, entries: list[dict]) -> dict:
             for name in folder_paths.get_filename_list(directory):
                 names.setdefault(_basename(name), []).append(name)
             names_by_directory[directory] = names
-        for name in names_by_directory[directory].get(entry["name"], []):
+        names = names_by_directory[directory].get(entry["name"], [])
+        if directory == 'text_encoders' and entry['name'].lower().endswith('.gguf'):
+            # GGUF loaders may register their separate file filter after Studio startup.
+            gguf_names = {entry['name'], *names}
+            if 'clip_gguf' in getattr(folder_paths, 'folder_names_and_paths', {}):
+                gguf_names.update(name for name in folder_paths.get_filename_list('clip_gguf')
+                                  if _basename(name) == entry['name'])
+            names = sorted(gguf_names)
+        for name in names:
             full = folder_paths.get_full_path(directory, name)
             if not full:
                 continue

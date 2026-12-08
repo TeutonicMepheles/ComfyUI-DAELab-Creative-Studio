@@ -75,8 +75,11 @@ test('unsupported input identifies the actual frame or material and a supported 
  assert.throws(()=>submit({frames2video:[2,2]}),/仅用尾帧.*首帧位置补/);
  configure(LOCAL_REFERENCE_VIDEO_MODEL,'omni2video');a.row.values.linked[1].kind='video';
  assert.throws(()=>submit({image2video:[1,9]}),/图片参考中含有视频.*替换为图片/);
+ const mixed=submit({mixed2video:[1,12],image2video:[1,9]});
+ assert.equal(mixed.config.mode,'mixed2video');
+ assert.deepEqual(mixed.assets.map(a=>a.kind),['image','video']);
  a.row.values.linked=[];a.sync();
- assert.throws(()=>submit({image2video:[1,9]}),/没有参考图片.*至少添加一张/);
+ assert.throws(()=>submit({mixed2video:[1,12]}),/至少添加一张图片或一段视频/);
  configure('Seedance 2.5','omni2video');
  assert.throws(()=>submit({mixed2video:[]}),/不支持纯文字.*添加图片或视频/);
 });
