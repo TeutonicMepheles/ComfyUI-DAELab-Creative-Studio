@@ -40,6 +40,18 @@ class VideoProfileTests(unittest.TestCase):
         self.assertEqual(prepared['graph']['condition']['inputs']['ref_images.ref_image_0'],['reference_0',0])
         self.assertEqual(prepared['graph']['condition']['inputs']['ref_images.ref_image_1'],['reference_1',0])
         self.assertNotIn('turbo',prepared['graph'])
+    def test_flex_keeps_aligned_preset_dimensions_in_the_native_graph(self):
+        settings = {'width': 864, 'height': 480, 'duration': 2, 'seed': 7}
+        for model, mode, media in (
+            (BASE_VIDEO_MODEL, 'text2video', []),
+            (BASE_REFERENCE_VIDEO_MODEL, 'image2video', [{'kind': 'image'}]),
+        ):
+            with self.subTest(model=model):
+                provider = self.provider('base', reference=bool(media))
+                prepared = provider.build(self.data(model, mode, settings), media, '480p-dimensions')
+                condition = prepared['graph']['condition']['inputs']
+                self.assertEqual((condition['width'], condition['height']), (864, 480))
+
     def test_legacy_routes_stay_separate_and_frozen(self):
         legacy=self.provider('turbo');prepared=legacy.build(self.data(VIDEO_MODEL),[],'original-video')
         self.assertEqual(legacy.id,'local-h3')

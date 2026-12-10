@@ -2,7 +2,8 @@ import {updateModelNote} from '../models/model_notes.js';
 import {abovePopoverLayout} from './settings_popover_layout.js';
 import {getModelCatalog} from '../models/model_catalog.mjs';
 import {modelSourceBadge,modelSourceKind} from '../models/source_badge.js';
-import {LOCAL_IMAGE_MODEL,LOCAL_VIDEO_MODEL,MAX_GENERATION_ATTEMPTS,generationAttempts,isLocalImageModel,isLocalVideoModel,isComfyGenerationModel,isLocalGenerationModel} from '../generation/table_generation_model.mjs';
+import {LOCAL_IMAGE_MODEL,LOCAL_VIDEO_MODEL,MAX_GENERATION_ATTEMPTS,generationAttempts,isLocalImageModel,isLocalVideoModel,isComfyGenerationModel,isLocalGenerationModel,textOnlyVideoInput} from '../generation/table_generation_model.mjs';
+import {localVideoResolutionPresets} from '../generation/local_video_sizes.js';
 import {localImageSizePresets} from '../generation/local_image_sizes.js';
 import {createTableButton} from '../../ui/table_controls.mjs';
 import {stopCanvasPropagation} from '../../ui/list_editor_controls.mjs';
@@ -22,17 +23,19 @@ function sizeLabel(settings,config){
  if(settings.ratio==='auto'||settings.size==='auto'||settings.ratio==='adaptive')return '自动比例';
  const explicit=config.kind==='image'&&isComfyGenerationModel(config.model)?String(settings.size||'').match(/^(\d+)[x×](\d+)$/i):null;
  const width=Number(settings.size==='Custom'?settings.custom_width:explicit?.[1]??settings.width),height=Number(settings.size==='Custom'?settings.custom_height:explicit?.[2]??settings.height);
- let ratio=settings.ratio;
+ const videoSchema=getModelCatalog().get(config.model)?.capability?.schema;
+ const knownVideoRatio=isLocalVideoModel(config.model)&&localVideoRatio(settings,videoSchema||defaultLocalVideoSizeSchema)?.ratio;
+ let ratio=settings.ratio||knownVideoRatio;
  if(!ratio&&width>0&&height>0&&Number.isInteger(width)&&Number.isInteger(height)){let a=width,b=height;while(b){[a,b]=[b,a%b];}ratio=`${width/a}:${height/a}`;}
  return ratio||'比例';
 }
 export function generationParametersSummary(config,showAttempts=true){
  const settings=config.settings||{},sound=settings.enableSound,attempts=showAttempts?generationAttempts(config):1;
- return [config.kind==='image'?'全能参考':'',sizeLabel(settings,config),config.kind==='image'&&isComfyGenerationModel(config.model)&&settings.quality?`质量 ${settings.quality}`:'',config.kind==='video'&&settings.duration!=null?`${settings.duration}s`:'',attempts>1?`抽卡 ${attempts} 次`:'',sound!==undefined?(['on',true,1].includes(sound)?'音频开启':'音频关闭'):''].filter(Boolean).join(' · ');
+ return [config.kind==='image'?'全能参考':'',sizeLabel(settings,config),config.kind==='image'&&isComfyGenerationModel(config.model)&&settings.quality?`质量 ${settings.quality}`:'',config.kind==='video'?(settings.resolution||(isLocalVideoModel(config.model)&&settings.width&&settings.height?`${settings.width}×${settings.height}`:'')):'',config.kind==='video'&&settings.duration!=null?`${settings.duration}s`:'',attempts>1?`抽卡 ${attempts} 次`:'',sound!==undefined?(['on',true,1].includes(sound)?'音频开启':'音频关闭'):''].filter(Boolean).join(' · ');
 }
 export function promptSettingsItems(config,{combined=false,showAttempts=true}={}){
  const settings=config.settings||{},video=config.kind==='video',attempts=showAttempts?generationAttempts(config):1;
- const labels={kind:video?'视频生成':'图片生成',model:generationModelLabel(config.model)||'选择模型',mode:generationModeLabels[video?generationModeChoice(config.mode):config.mode]||config.mode||'选择方式',attempts:`${attempts} 次`,size:sizeLabel(settings,config),duration:settings.duration!=null&&settings.duration!==''?`${settings.duration}s`:'设置时长'};
+ const labels={kind:video?'视频生成':'图片生成',model:generationModelLabel(config.model)||'选择模型',mode:generationModeLabels[video?generationModeChoice(config.mode,getModelCatalog().get(config.model)?.capability?.schema,config.model):config.mode]||config.mode||'选择方式',attempts:`${attempts} 次`,size:sizeLabel(settings,config),duration:settings.duration!=null&&settings.duration!==''?`${settings.duration}s`:'设置时长'};
  const items=PROMPT_SETTINGS_TEMPLATE.map(item=>({...item,icon:item.key==='kind'&&!video?'image-line':item.icon,text:labels[item.key],hidden:item.key==='duration'&&!video||item.key==='attempts'&&!showAttempts}));
  return combined?[...items.slice(0,2),{...items[2],hidden:!video},{key:'parameters',label:'生成参数',icon:'settings-3-line',text:generationParametersSummary(config,showAttempts)}]:items;
 }
@@ -228,12 +231,42 @@ function decorateImageSizeChoices(group,options){
   label.textContent=`${width/unit}:${height/unit}`;control.replaceChildren(shape,label);control.setAttribute('aria-label',label.textContent);
  });
 }
+const defaultLocalVideoSizeSchema={properties:{width:{step:32},height:{step:32}}};
+function localVideoRatio(settings,schema){
+ const matches=({width,height})=>width===settings.width&&height===settings.height;
+ return localVideoSizePresets(schema).find(preset=>matches(preset)||localVideoResolutionPresets(schema,preset).some(matches));
+}
+const resolutionLabel=(label,width,height)=>label===`${width}×${height}`?label:`${label} · ${width}×${height}`;
 export function createLocalVideoSizePicker(config,schema,onChange){
  const root=document.createElement('section'),title=document.createElement('div');root.className='generation-parameter-section';root.dataset.parameter='ratio';title.className='generation-parameter-title';title.textContent='比例';root.append(title);
  const presets=localVideoSizePresets(schema),settings=config.settings||{};
- const current=presets.find(p=>p.width===settings.width&&p.height===settings.height),options=presets.map(p=>[p.ratio,p.ratio]);
- const group=parameterChoices(root,'比例',options,current?.ratio,id=>{const preset=presets.find(p=>p.ratio===id);if(preset&&preset!==current)onChange({width:preset.width,height:preset.height});});
+ const matches=({width,height})=>width===settings.width&&height===settings.height;
+ const current=localVideoRatio(settings,schema);
+ const ratio=current||presets[0];
+ if(!ratio)return root;
+ const sizes=localVideoResolutionPresets(schema,ratio);
+ const resolution=sizes.find(matches)?.label;
+ const apply=({width,height})=>{if(!matches({width,height}))onChange({width,height});};
+ const options=presets.map(preset=>[preset.ratio,preset.ratio]);
+ const group=parameterChoices(root,'比例',options,current?.ratio,id=>{
+  const preset=presets.find(option=>option.ratio===id);
+  const size=localVideoResolutionPresets(schema,preset).find(option=>option.label===resolution);
+  apply(size||preset);
+ });
  decorateRatioChoices(group,options);
+ if(sizes.length){
+  const block=document.createElement('section'),heading=document.createElement('div');
+  block.className='generation-parameter-section';block.dataset.parameter='resolution';
+  heading.className='generation-parameter-title';heading.textContent='分辨率';block.append(heading);
+  const supported=[{label:`${ratio.width}×${ratio.height}`,width:ratio.width,height:ratio.height},...sizes];
+  const controls=parameterChoices(block,'分辨率',supported.map(size=>[size.label,size.label]),supported.find(matches)?.label,id=>apply(supported.find(size=>size.label===id)));
+  [...controls.children].forEach((control,index)=>{
+   const {label,width,height}=supported[index];
+   control.setAttribute('aria-label',resolutionLabel(label,width,height));
+   control.title=resolutionLabel(label,width,height);
+  });
+  root.append(block);
+ }
  return root;
 }
 export function createLocalImageSizePicker(config,schema,onChange){
@@ -258,7 +291,7 @@ export function createGenerationParameters(config,schema,{onMode,onSetting,onSet
    choices(attemptSection,'抽卡次数',Array.from({length:MAX_GENERATION_ATTEMPTS},(_,index)=>[index+1,`${index+1} 次`]),generationAttempts(config),id=>onAttempts(id));}
  if(showMode){
   const modes=generationParameterModes(config,schema),modeSection=section('生成方式');
-  const selectedMode=generationModeChoice(config.mode,schema);
+  const selectedMode=generationModeChoice(config.mode,schema,config.model);
   choices(modeSection,'生成方式',modes.map(id=>[id,generationModeLabels[id]||id||'默认']),selectedMode,id=>{if(id!==config.mode)return onMode(id);});
   if(config.mode&&!modes.includes(selectedMode)){
    const warning=document.createElement('p');warning.setAttribute('role','status');warning.textContent='当前模型不支持已保存的生成方式，请重新选择。';modeSection.append(warning);
@@ -358,17 +391,22 @@ export function createGenerationParameters(config,schema,{onMode,onSetting,onSet
  }
  return root;
 }
-export const generationModeChoice=mode=>['text2video','image2video','mixed2video'].includes(mode)?'omni2video':['singleImage2video','lastImage2video'].includes(mode)?'frames2video':mode;
+export function generationModeChoice(mode,schema,model){
+ const modes=schema?.properties?.modeType?.items;
+ if(['text2video','omni2video'].includes(mode)&&textOnlyVideoInput({kind:'video',mode:'omni2video',model},modes))return 'text2video';
+ if(['text2video','image2video','mixed2video'].includes(mode))return 'omni2video';
+ return ['singleImage2video','lastImage2video'].includes(mode)?'frames2video':mode;
+}
 export function generationModes(schema,kind){
  const modes=Object.keys(schema.properties?.modeType?.items||{});
  if(kind!=='video')return modes;
- const available=modes.map(generationModeChoice);
- return ['omni2video','frames2video'].filter(mode=>available.includes(mode));
+ const available=modes.map(mode=>generationModeChoice(mode,schema));
+ return ['text2video','omni2video','frames2video'].filter(mode=>available.includes(mode));
 }
 // Use the same local preset transition in column and cell configuration.
 export function normalizeLocalGenerationConfig(config,schema){
  const modes=generationModes(schema,config.kind);
- const chosen=generationModeChoice(config.mode);
+ const chosen=generationModeChoice(config.mode,schema,config.model);
  config.mode=modes.includes(chosen)?chosen:modes[0]||'';
  const previous=config.settings||{},settings={};
  for(const spec of generationSettingSpecs(schema,config.mode)){
@@ -396,7 +434,7 @@ export function promptSettingSpecs(schema,mode,key,settings={}){
 }
 export function generationSettingWarning(config,schema){
  const modes=Object.keys(schema.properties?.modeType?.items||{}),warnings=[];
- if(config.mode&&!modes.includes(config.mode)&&!generationModes(schema,config.kind).includes(generationModeChoice(config.mode)))warnings.push('生成方式“'+(generationModeLabels[config.mode]||config.mode)+'”');
+ if(config.mode&&!modes.includes(config.mode)&&!generationModes(schema,config.kind).includes(generationModeChoice(config.mode,schema,config.model)))warnings.push('生成方式“'+(generationModeLabels[config.mode]||config.mode)+'”');
  const specs=generationSettingSpecs(schema,config.mode);
  for(const [key,value] of Object.entries(config.settings||{})){
   const spec=specs.find(item=>item.name===key),choices=spec?.enum?.map(item=>typeof item==='object'?item.value:item)||[];
