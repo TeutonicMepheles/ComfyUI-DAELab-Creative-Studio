@@ -126,7 +126,7 @@ test('local FL modes remain separate and unsupported saved modes are not offered
  const modes=['text2video','singleImage2video','frames2video'];
  const schema={properties:{modeType:{items:Object.fromEntries(modes.map(m=>[m,[]]))}},config:{strictModes:true}};
  const config={kind:'video',model:LOCAL_VIDEO_MODEL,mode:'mixed2video'};
- assert.deepEqual(generationParameterModes(config,schema),['omni2video','frames2video']);assert.deepEqual(generationModes(schema,'video'),['omni2video','frames2video']);assert.equal(config.mode,'mixed2video');
+ assert.deepEqual(generationParameterModes(config,schema),['text2video','frames2video']);assert.deepEqual(generationModes(schema,'video'),['text2video','frames2video']);assert.equal(config.mode,'mixed2video');
  const s=importVideoTasks(readTableSnapshot(sourceNode())),f=s.table.fields.find(f=>f.id===s.fieldId);
  setRowGenerationConfig(s.table.records[0],s.fieldId,{...f.generation,model:LOCAL_VIDEO_MODEL,mode:'mixed2video'});
  assert.throws(()=>generationInput(s.table,s.fieldId,'1'),/仅支持/);

@@ -325,7 +325,7 @@ function unsupportedVideoInput(config,modes){
  };
  const input=inputs[config.mode];
  if(!input)return config.model+' 无法使用已保存的生成方式，请重新打开「生成方式」并选择当前模型提供的选项。';
- const action=change[config.mode]||(modes.singleImage2video?'可切换到「首尾帧」并只选择首帧图片。':modes.frames2video?'可切换到「首尾帧」并选择两张图片。':modes.text2video?'可在「全能参考」中只输入文字。':'请更换支持该输入方式的模型。');
+ const action=change[config.mode]||(modes.singleImage2video?'可切换到「首尾帧」并只选择首帧图片。':modes.frames2video?'可切换到「首尾帧」并选择两张图片。':modes.text2video?'可切换到「文生视频」并输入文字。':'请更换支持该输入方式的模型。');
  return config.model+' 当前不支持'+input+'。'+action;
 }
 export function generationInput(table,fieldId,recordId,{allowEmptyPrompt=false,autoImageMode=false,videoModes,mediaLimits}={}){

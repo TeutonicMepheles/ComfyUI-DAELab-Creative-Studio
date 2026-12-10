@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {localVideoResolutionPresets} from '../../frontend/src/features/generation/local_video_sizes.js';
 import {installDom} from './prompt_optimization_dom.mjs';
 import {generationDurationOptions,generationParameterSpecs,generationParameterModes,generationModes,generationModeChoice,promptSettingsItems,generationParametersSummary,createGenerationParameters,generationSettingSpecs} from '../../frontend/src/features/prompt/table_prompt_settings.mjs';
 import {generationModelIconURL} from '../../frontend/src/features/generation/generation_model_icons.mjs';
@@ -61,6 +62,26 @@ test('H3 ratio presets use exact 32-aligned dimensions and obey live size bounds
  assert.deepEqual(localVideoSizePresets({}),[]);
 });
 
+test('local H3 publishes only aligned, supported resolution presets in each orientation',()=>{
+ const schema={properties:{width:{min:32,max:2048,step:32},height:{min:32,max:2048,step:32}}};
+ const [landscape,portrait]=LOCAL_VIDEO_SIZE_PRESETS;
+ for(const [ratio,key] of [[landscape,'height'],[portrait,'width']]){
+  const options=localVideoResolutionPresets(schema,ratio);
+  assert.deepEqual(options.map(size=>size.label),['480p','720p','1080p']);
+  assert.deepEqual(options.map(size=>size[key]),[480,736,1088]);
+  assert.ok(options.every(({width,height})=>width%32===0&&height%32===0));
+ }
+ assert.deepEqual(localVideoResolutionPresets({properties:{width:{},height:{}}},landscape).at(-1),{label:'2K',width:2560,height:1440});
+ assert.equal(promptSettingsItems({kind:'video',model:LOCAL_VIDEO_MODEL,mode:'omni2video'}).find(item=>item.key==='mode').text,'文生视频');
+ assert.equal(generationParametersSummary({kind:'video',model:LOCAL_VIDEO_MODEL,settings:{width:1920,height:1088,duration:2}}),'16:9 · 1920×1088 · 2s');
+ const flSchema={...schema,properties:{...schema.properties,modeType:{items:{frames2video:[],text2video:[]}}}};
+ const saved={kind:'video',model:LOCAL_VIDEO_MODEL,mode:'omni2video',settings:{}};
+ assert.equal(normalizeLocalGenerationConfig(saved,flSchema).mode,'text2video');
+ const refSchema={...schema,properties:{...schema.properties,modeType:{items:{mixed2video:[]}}}};
+ assert.equal(normalizeLocalGenerationConfig({...saved,model:'MiniMax H3 Ref 低配（本地）'},refSchema).mode,'omni2video');
+ assert.equal(promptSettingsItems({kind:'video',model:'MiniMax H3 Ref 低配（本地）',mode:'omni2video'}).find(item=>item.key==='mode').text,'全能参考');
+});
+
 test('new local H3 uses a preset while old custom dimensions and unrelated settings survive',()=>{
  const schema={properties:{modeType:{items:{text2video:[]}},width:{type:'integer',default:768,min:32,max:8192,step:32},height:{type:'integer',default:448,min:32,max:8192,step:32},seed:{type:'integer',default:-1,min:-1},turbo:{type:'boolean',default:false}},config:{settings:['width','height','seed','turbo']}};
  const fresh=normalizeLocalGenerationConfig({model:LOCAL_VIDEO_MODEL,mode:'text2video',settings:{}},schema);
@@ -76,7 +97,7 @@ test('combined video summary preserves saved values without mutating config or a
  const before=structuredClone(config),items=promptSettingsItems(config,{combined:true});
  assert.deepEqual(items.map(x=>x.key),['kind','model','mode','parameters']);
  assert.equal(items[2].text,'首尾帧');assert.equal(items[2].hidden,false);
- assert.equal(items[3].text,'比例 · 9s · 音频关闭');
+ assert.equal(items[3].text,'比例 · 720p · 9s · 音频关闭');
  assert.equal(promptSettingsItems({kind:'image'},{combined:true}).find(item=>item.key==='mode').hidden,true);
  assert.deepEqual(config,before);
  assert.equal(promptSettingsItems(config).length,6,'existing table settings keep their individual entry points');
@@ -118,9 +139,9 @@ test('local and cloud model versions share their brand; unknown models keep a sa
 });
 test('mode choices only show declared capabilities and do not revive unsupported saved modes',()=>{
  const schema={properties:{modeType:{items:{text2video:[],singleImage2video:[],frames2video:[]}}}};
- assert.deepEqual(generationParameterModes({kind:'video',mode:'text2video'},schema),['omni2video','frames2video']);
+ assert.deepEqual(generationParameterModes({kind:'video',mode:'text2video'},schema),['text2video','frames2video']);
  const config={kind:'video',mode:'mixed2video'};
- assert.deepEqual(generationParameterModes(config,schema),['omni2video','frames2video']);
+ assert.deepEqual(generationParameterModes(config,schema),['text2video','frames2video']);
  assert.equal(config.mode,'mixed2video');
 });
 
