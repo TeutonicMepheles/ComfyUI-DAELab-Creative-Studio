@@ -103,6 +103,43 @@ class CancelReceiptRaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fake.cancels, ['native-original'])
         self.assertEqual(self.jobs.get('original')['state'], 'cancelled')
 
+    async def test_intent_after_claim_before_provider_create_commits_confirmed_cancellation(self):
+        original = self.jobs.begin_submission
+        def claim(request_id, **kwargs):
+            job = original(request_id, **kwargs)
+            self.jobs.record_control(request_id, 'interrupt', expected_version=job['version'])
+            return job
+        self.jobs.begin_submission = claim
+        await self.service.submit([fixtures.GenerationTests.item('stopped-before-create')])
+        await self.service.wait_idle()
+        job = self.jobs.get('stopped-before-create')
+        self.assertEqual((job['state'], job['cancel_requested'], job['attempt']), ('cancelled', True, 1))
+        self.assertEqual(self.jobs.attempts(job['request_id'])[0]['state'], 'cancelled')
+        self.assertFalse(self.fake.creates)
+        self.assertFalse(self.fake.cancels)
+
+    async def test_cancel_version_change_during_query_applies_same_observation_without_retrying_provider(self):
+        job, = await self.service.prepare_batch([fixtures.GenerationTests.item('observed')])
+        job = self.jobs.begin_submission('observed', expected_version=job['version'])
+        job = self.jobs.mark_submitted('observed', 'receipt', expected_version=job['version'], event_id='ack')
+        original = self.service._transition
+        raced = False
+        def transition(current, state, **kwargs):
+            nonlocal raced
+            if not raced and state == 'running':
+                raced = True
+                self.jobs.record_control('observed', 'interrupt', expected_version=current['version'])
+            return original(current, state, **kwargs)
+        async def query(task_id, snapshot):
+            self.fake.queries.append(task_id)
+            return Observation('running', task_id)
+        self.service._transition = transition
+        self.fake.query = query
+        result = await self.service._query(job, self.fake)
+        self.assertEqual((result['state'], result['control_intent']), ('running', 'interrupt'))
+        self.assertEqual(self.fake.queries, ['receipt'])
+        self.assertFalse(self.fake.creates)
+
     async def test_unconfirmed_cancel_keeps_tracking_without_cancel_on_every_poll(self):
         original_query = self.fake.query
         async def delayed_result(task_id, snapshot):

@@ -114,7 +114,7 @@ class NativeProvider:
     supports_progress = True
     resource = 'native'
 
-    def __init__(self, kind, *, inventory, queue, media_input, reference=False, prepare_video=None, image_dimensions=None, image_profile="turbo", video_profile="turbo"):
+    def __init__(self, kind, *, inventory, queue, media_input, reference=False, prepare_video=None, inspect_video=None, image_dimensions=None, image_profile="turbo", video_profile="turbo"):
         if kind not in ('image', 'video'):
             raise InvalidInput('Unknown native output kind.')
         self.kind, self.inventory, self.queue, self.media_input = kind, inventory, queue, media_input
@@ -129,7 +129,7 @@ class NativeProvider:
         self.model = IMAGE_MODEL if kind == 'image' else VIDEO_MODEL
         if kind == 'image' and image_profile == 'base':
             self.id, self.model = 'local-qwen-image-base', BASE_IMAGE_MODEL
-        self.prepare_video = prepare_video
+        self.prepare_video, self.inspect_video = prepare_video, inspect_video
         self.reference = reference
         if reference:
             if kind != 'video':
@@ -244,11 +244,19 @@ class NativeProvider:
     def stage_references(self, media):
         prepared = []
         duration = 0
-        for item in media:
+        inspected = {}
+        if self.reference and self.inspect_video is not None:
+            # Reject the total duration before converting any clip.
+            for index, item in enumerate(media):
+                if item.get('kind') == 'video':
+                    inspected[index] = self.inspect_video(item)
+            if sum(details[0] for details in inspected.values()) > 15:
+                raise InvalidInput('H3 参考视频合计时长最多 15 秒。')
+        for index, item in enumerate(media):
             if self.reference and item.get('kind') == 'video':
                 if self.prepare_video is None:
                     raise ProviderUnavailable('H3 参考视频读取器未配置。')
-                video = self.prepare_video(item)
+                video = self.prepare_video(item, inspected[index]) if index in inspected else self.prepare_video(item)
                 duration += video['duration']
                 if duration > 15:
                     raise InvalidInput('H3 参考视频合计时长最多 15 秒。')

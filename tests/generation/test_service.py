@@ -119,6 +119,147 @@ class GenerationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Conflict):
             await self.service.prepare_batch([self.item(recordId='other-row')])
 
+    async def test_reference_video_preparation_uses_shared_transcode_permit(self):
+        from unittest.mock import patch
+        path = self.root / 'input/ref.mp4'
+        path.write_bytes(b'synthetic reference for the inert provider')
+        self.fake.reference = True
+        original = self.fake.build
+        def build(*args):
+            counters = self.service.resources.snapshot()['resources']['transcode']
+            self.assertEqual(counters['active'], 1)
+            return original(*args)
+        with patch.object(self.fake, 'build', side_effect=build):
+            await self.service.prepare_batch([self.item(assets=[{'kind':'video','url':'/view?filename=ref.mp4&type=input'}])])
+        self.assertEqual(self.service.resources.snapshot()['resources']['transcode']['active'], 0)
+        self.assertFalse(self.fake.creates)
+
+    async def test_interrupt_during_preflight_does_not_release_an_active_lease_early(self):
+        ready, finish = asyncio.Event(), asyncio.Event()
+        calls = 0
+        async def preflight(_):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                ready.set()
+                await finish.wait()
+        self.fake.preflight = preflight
+        await self.service.submit([self.item()])
+        try:
+            await asyncio.wait_for(ready.wait(), 2)
+            self.assertEqual((await self.service.interrupt('request-one'))['state'], 'cancelled')
+            self.assertEqual(self.service.resources.snapshot()['resources']['gpu']['active'], 1)
+        finally:
+            finish.set()
+            await self.service.wait_idle()
+        self.assertFalse(self.fake.creates)
+        self.assertEqual(self.service.resources.snapshot()['resources']['gpu']['active'], 0)
+
+    async def test_display_only_caches_hash_but_strong_result_rechecks(self):
+        from unittest.mock import patch
+        from backend.assets import catalog
+        await self.service.submit([self.item()])
+        await self.service.wait_idle()
+        self.service._display_receipts.clear()
+        with patch.object(catalog, '_hash_file', wraps=catalog._hash_file) as checksum:
+            for _ in range(3):
+                self.assertEqual(self.service.public('request-one')['phase'], 'complete')
+            self.assertEqual(checksum.call_count, 1)
+            self.service.completed_result('request-one')
+            self.assertEqual(checksum.call_count, 2)
+            (self.root / 'output/result.png').write_bytes(b'replaced')
+            self.assertEqual(self.service.public('request-one')['phase'], 'needs_recovery')
+            self.assertEqual(checksum.call_count, 3)
+        self.assertEqual(self.core.jobs.get('request-one')['state'], 'succeeded')
+
+    async def test_reopen_observes_live_worker_without_waiting_or_reexecuting(self):
+        self.fake.gate = asyncio.Event()
+        await self.service.submit([self.item()])
+        try:
+            while not self.fake.creates:
+                await asyncio.sleep(.001)
+            job = await asyncio.wait_for(self.service.recover('request-one'), 1)
+            self.assertEqual(job['state'], 'submitting')
+            self.assertEqual((self.fake.creates, self.fake.queries, self.fake.lookups), (['request-one'], [], []))
+        finally:
+            self.fake.gate.set()
+            await self.service.wait_idle()
+
+    async def test_active_foreign_host_does_not_query_this_hosts_native_queue(self):
+        self.service.owner_session = 'current'
+        job, = await self.service.prepare_batch([self.item()])
+        claim = self.core.jobs.begin_submission('request-one', expected_version=job['version'], owner_session='other')
+        original = self.core.jobs.mark_submitted('request-one', 'original-native', expected_version=claim['version'], event_id='ack')
+        self.assertEqual(await self.service.recover('request-one'), original)
+        self.assertEqual((self.fake.creates, self.fake.queries), ([], []))
+
+    async def test_recovered_queued_task_tracks_only_the_original_until_complete(self):
+        from unittest.mock import AsyncMock
+        job, = await self.service.prepare_batch([self.item()])
+        claim = self.core.jobs.begin_submission('request-one', expected_version=job['version'], owner_session='former')
+        self.core.jobs.mark_submitted('request-one', 'original-native', expected_version=claim['version'], event_id='ack')
+        self.core.jobs.reconcile_restart(request_ids=['request-one'])
+        self.fake.query = AsyncMock(side_effect=[
+            Observation('submitted', 'original-native'), Observation('running', 'original-native'),
+            Observation('succeeded', 'original-native', files=({'root': 'output', 'path': 'result.png', 'kind': 'image'},))])
+        self.assertEqual((await self.service.recover('request-one'))['state'], 'submitted')
+        await self.service.wait_idle()
+        job = self.core.jobs.get('request-one')
+        self.assertEqual((job['state'], job['attempt'], job['provider_task_id']), ('succeeded', 1, 'original-native'))
+        self.assertEqual([call.args[0] for call in self.fake.query.await_args_list], ['original-native'] * 3)
+        self.assertFalse(self.fake.creates)
+
+    async def test_pending_interrupt_releases_waiter_and_restart_uses_new_scope(self):
+        self.fake.gate = asyncio.Event()
+        await self.service.submit([self.item('running')])
+        while not self.fake.creates:
+            await asyncio.sleep(.001)
+        item = self.item('queued')
+        item['source'] = dict(documentId='doc', tableId='table', nodeId='node', recordId='row-a', fieldId='field-a',
+                              inputDigest='a' * 64, model=IMAGE_MODEL)
+        try:
+            await self.service.submit([item])
+            while not self.service.resources.snapshot()['resources']['gpu']['queued']:
+                await asyncio.sleep(.001)
+            self.assertEqual((await self.service.interrupt('queued'))['state'], 'cancelled')
+            self.assertEqual(self.service.resources.snapshot()['resources']['gpu']['queued'], 0)
+            await self.service.restart('queued', 'queued-new')
+        finally:
+            self.fake.gate.set()
+            await self.service.wait_idle()
+        self.assertEqual(self.fake.creates, ['running', 'queued-new'])
+        self.assertEqual(self.core.jobs.get('queued')['attempt'], 0)
+        new = self.core.jobs.get('queued-new')
+        self.assertTrue(self.service._correlation_scope(new['source'], required=True))
+        self.assertEqual((new['state'], new['source']['previous_request_id']), ('succeeded', 'queued'))
+
+    async def test_uninterruptible_local_provider_only_allows_undispatched_controls(self):
+        self.fake.supports_cancel = False
+        self.fake.gate = asyncio.Event()
+        await self.service.submit([self.item()])
+        try:
+            while not self.fake.creates:
+                await asyncio.sleep(.001)
+            report = self.service.public('request-one')
+            self.assertFalse(report['controls']['interrupt'])
+            self.assertFalse(report['controls']['pause'])
+            self.assertFalse((await self.service.capabilities(IMAGE_MODEL))['control']['interrupt'])
+            with self.assertRaises(InvalidTransition):
+                await self.service.interrupt('request-one')
+        finally:
+            self.fake.gate.set()
+            await self.service.wait_idle()
+
+    async def test_stop_or_pause_before_claim_remains_resumable_without_rejection(self):
+        for action in ('pause', 'stop'):
+            job, = await self.service.prepare_batch([self.item(action)])
+            self.core.jobs.record_control(action, action, expected_version=job['version'])
+            self.assertEqual((await self.service.dispatch(action))['state'], 'pending')
+            await self.service.continue_task(action)
+            await self.service.wait_idle()
+            self.assertEqual(self.fake.creates.count(action), 1)
+            self.assertEqual(self.core.jobs.get(action)['state'], 'succeeded')
+
     async def test_three_injected_jobs_queue_and_all_complete_without_another_click(self):
         self.fake.gate = asyncio.Event()
         ids = ['injected-first', 'injected-second', 'injected-third']

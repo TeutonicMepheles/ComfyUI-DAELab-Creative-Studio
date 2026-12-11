@@ -16,7 +16,7 @@ _NEXT = {
     "submitted": {"running", "fetching", "failed", "needs_recovery"},
     "running": {"fetching", "failed", "needs_recovery"},
     "fetching": {"succeeded", "failed", "needs_recovery"},
-    "needs_recovery": {"running", "fetching", "failed", "unknown"},
+    "needs_recovery": {"submitted", "running", "fetching", "failed", "unknown"},
     "unknown": {"unknown", "submitted", "failed"},
     "succeeded": set(), "failed": set(), "cancelled": set(),
 }
@@ -108,6 +108,24 @@ class JobLedger:
             result = self._get(connection, request_id)
             result["attempt_id"] = attempt_id
             return result
+
+    def cancel_before_create(self, request_id, attempt_id):
+        """Only the claiming dispatch can confirm it has not called the provider."""
+        with self.database.transaction() as connection:
+            job = self._get(connection, request_id)
+            row = connection.execute("SELECT attempt_id FROM job_attempts WHERE request_id=? AND attempt=?",
+                                     (request_id, job["attempt"])).fetchone()
+            if (row is None or row["attempt_id"] != attempt_id or job["state"] != "submitting"
+                    or job["provider_task_id"] is not None
+                    or not (job["cancel_requested"] or job["control_intent"] in {"pause", "interrupt"})):
+                raise InvalidTransition("Cannot confirm cancellation of an unowned or already submitted attempt.")
+            version, now = job["version"] + 1, _now()
+            connection.execute("UPDATE jobs SET state='cancelled',cancel_requested=1,version=?,updated_at=? WHERE request_id=?",
+                               (version, now, request_id))
+            connection.execute("UPDATE job_attempts SET state='cancelled',updated_at=? WHERE attempt_id=?", (now, attempt_id))
+            self._event(connection, request_id, f"cancelled:{version}", version, "cancel_confirmed",
+                        {"confirmation": "owned_before_provider_create"})
+            return self._get(connection, request_id)
 
     def mark_submitted(self, request_id, provider_task_id, *, expected_version, event_id):
         identity(provider_task_id, "provider task ID")
@@ -232,7 +250,8 @@ class JobLedger:
         with self.database.transaction() as connection:
             job = self._get(connection, request_id)
             self._expect(job, expected_version)
-            if job["control_intent"] != "pause" or job["state"] not in {"pending", "cancelled"} or job["result"] is not None:
+            if not (job["control_intent"] == "pause" and job["state"] in {"pending", "cancelled"} or
+                    job["control_intent"] == "stop" and job["state"] == "pending") or job["result"] is not None:
                 raise InvalidTransition("Only a user-paused task without a known result can continue.")
             version = job["version"] + 1
             connection.execute("UPDATE jobs SET state='pending',control_intent=NULL,cancel_requested=0,provider_task_id=NULL,error_code=NULL,version=?,updated_at=? WHERE request_id=?",

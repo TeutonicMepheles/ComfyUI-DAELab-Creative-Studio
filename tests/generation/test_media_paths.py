@@ -51,6 +51,18 @@ class CanonicalMediaPathsTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([r['relative_path'] for r in matching], ['DAELAB/clip/result.png'])
         self.assertEqual(self.core.jobs.list_jobs(), [])
 
+    async def test_native_staging_streams_new_and_existing_frozen_file(self):
+        from unittest.mock import patch
+        from backend.contracts.errors import Conflict
+        from backend.generation.media import stage_native_input
+        source = freeze_reference(self.core.assets, {'url': self.url('input', 'DAELAB/clip'), 'kind': 'image'})
+        with patch.object(Path, 'read_bytes', side_effect=AssertionError('must stream native staging')):
+            relative = stage_native_input(self.core.assets, source)
+            self.assertEqual(stage_native_input(self.core.assets, source), relative)
+            (self.root / 'input' / relative).write_bytes(b'changed staged file')
+            with self.assertRaises(Conflict):
+                stage_native_input(self.core.assets, source)
+
     async def test_native_saved_aliases_retain_original_receipt_ownership(self):
         fake = FakeProvider()
         fake.file = 'DAELAB/clip/result.png'
