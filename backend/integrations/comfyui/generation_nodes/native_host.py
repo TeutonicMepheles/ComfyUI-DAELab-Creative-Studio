@@ -10,8 +10,14 @@ class ComfyNativeQueue:
         self.server, self.validate_prompt = server, validate_prompt
         self.interrupt_owned = interrupt_owned
 
+    @staticmethod
+    def _queue_items(queue):
+        # A shallow snapshot is sufficient. These readers never mutate graph items.
+        snapshot = getattr(queue, 'get_current_queue_volatile', None)
+        return snapshot() if callable(snapshot) else queue.get_current_queue()
+
     def busy(self):
-        running, pending = self.server.prompt_queue.get_current_queue()
+        running, pending = self._queue_items(self.server.prompt_queue)
         return bool(running or pending)
 
     async def validate(self, task_id, graph):
@@ -23,7 +29,7 @@ class ComfyNativeQueue:
     async def enqueue(self, task_id, graph, *, owner):
         queue = self.server.prompt_queue
         history = queue.get_history(task_id).get(task_id)
-        running, pending = queue.get_current_queue()
+        running, pending = self._queue_items(queue)
         occupied = history is not None or any(item[1] == task_id for item in (*running, *pending))
         actual_task_id = f"{task_id}-reattempt-{uuid.uuid4().hex}" if occupied else task_id
         valid = await self.validate(actual_task_id, graph)
@@ -65,6 +71,9 @@ class ComfyNativeQueue:
 
     async def query(self, task_id, *, owner, kind):
         queue = self.server.prompt_queue
+        # A task can finish between reads. Snapshot the queue before history so
+        # that the transition to terminal history cannot look like a missing task.
+        running, pending = self._queue_items(queue)
         history = queue.get_history(task_id).get(task_id)
         if history:
             if not self._owned(history.get('prompt', ()), task_id, owner):
@@ -99,7 +108,6 @@ class ComfyNativeQueue:
                     return Observation('failed', task_id, error_code='native_output_root_invalid')
                 values.append({'root': 'output', 'path': '/'.join(p for p in (file.get('subfolder', ''), file['filename']) if p), 'kind': kind})
             return Observation('succeeded', task_id, files=tuple(values))
-        running, pending = queue.get_current_queue()
         for phase, items in [('running', running), ('submitted', pending)]:
             for item in items:
                 if item[1] == task_id:
@@ -112,7 +120,7 @@ class ComfyNativeQueue:
         queue = self.server.prompt_queue
         if queue.delete_queue_item(lambda item: self._owned(item, task_id, owner)):
             return True  # removal is a confirmed queued cancellation
-        running, _pending = queue.get_current_queue()
+        running, _pending = self._queue_items(queue)
         if not any(self._owned(item, task_id, owner) for item in running):
             return False
         if self.interrupt_owned is not None:

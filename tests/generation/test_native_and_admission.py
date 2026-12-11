@@ -42,6 +42,18 @@ class NativeTests(unittest.IsolatedAsyncioTestCase):
         observation = await remote.query('owned-error', owner='row-error', kind='image')
         self.assertEqual((observation.state, observation.error_code), ('unknown', 'remote_execution_interrupted_unknown'))
 
+    async def test_finishing_between_queue_and_history_reads_is_not_unknown(self):
+        await self.host.enqueue('finishing', {}, owner='row')
+        self.queue.running.append(self.queue.pending.pop())
+        def finish():
+            prompt = self.queue.running.pop()
+            self.queue.history['finishing'] = {
+                'prompt': prompt, 'outputs': {},
+                'status': {'status_str': 'error', 'messages': [('execution_interrupted', {})]}}
+            return [], []
+        self.queue.get_current_queue_volatile = finish
+        self.assertEqual((await self.host.query('finishing', owner='row', kind='video')).state, 'cancelled')
+
     async def test_cloud_interrupt_is_owned_local_request_and_not_remote_cancel_confirmation(self):
         from backend.integrations.comfyui.comfy_video import ComfyVideoQueue
         interrupted = []
