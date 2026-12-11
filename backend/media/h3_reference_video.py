@@ -1,8 +1,6 @@
 """Inspect H3 reference clips and prepare their frame rate for native conditioning."""
-from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 
 from ..contracts.errors import InvalidInput
 from .local_container import open_local_container, container_format
@@ -51,10 +49,3 @@ def convert_h3_clip_to(source_path, output_path):
         subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180, check=True)
     except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
         raise InvalidInput('无法在限定时间内将 H3 参考视频转换为 24 fps。') from error
-
-
-def convert_h3_clip(source_path):
-    with tempfile.TemporaryDirectory(prefix='cs-h3-fps-') as directory:
-        output = Path(directory) / 'ref.mp4'
-        convert_h3_clip_to(source_path, output)
-        return output.read_bytes()
