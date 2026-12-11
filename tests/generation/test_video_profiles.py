@@ -18,6 +18,17 @@ class VideoProfileTests(unittest.TestCase):
         return NativeProvider('video', inventory=ModelInventory(bindings, lambda:[]), queue=None, media_input=lambda item:'reference.png', reference=reference, video_profile=profile)
     def data(self, model, mode='text2video', settings=None):
         return {'config':{'kind':'video','model':model,'mode':mode,'settings':settings or {'width':512,'height':288,'duration':2,'seed':7}},'segments':[{'type':'text','text':'Synthetic video profile check'}]}
+    def test_reference_duration_budget_is_checked_before_converting_any_clip(self):
+        from backend.contracts.errors import InvalidInput
+        from unittest.mock import Mock
+        provider = self.provider('base', reference=True)
+        provider.inspect_video = Mock(return_value=(8, False, False))
+        provider.prepare_video = Mock()
+        with self.assertRaisesRegex(InvalidInput, '15'):
+            provider.stage_references([{'kind':'video'},{'kind':'video'}])
+        self.assertEqual(provider.inspect_video.call_count, 2)
+        provider.prepare_video.assert_not_called()
+
     def test_low_tier_loads_its_flex_adapter_and_uses_tiled_decode(self):
         provider=self.provider('base');prepared=provider.build(self.data(BASE_VIDEO_MODEL),[],'low-tier-text')
         self.assertEqual(provider.id,'local-h3-base')

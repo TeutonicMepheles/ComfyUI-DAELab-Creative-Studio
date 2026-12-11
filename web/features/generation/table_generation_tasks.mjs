@@ -4,9 +4,8 @@ import {createTableButton as button,tableIcon} from '../../ui/table_controls.mjs
 import {GenerationSession,generationInputDigest} from './generation_session.js';
 import {request,modelCapabilities} from './table_generation_api.mjs';
 import {generationReportNeedsApply,generationReceipt,recoveryJob,isLocalGenerationModel,needsGenerationProject,isGeneration,generationRows,generationConfigField,rowGenerationConfig,generationInput,generationAttempts,applyGenerationResult,appendGenerationResult} from './table_generation_model.mjs';
-import {getModelCatalog} from '../models/model_catalog.mjs';
 const el=(tag,parent,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;parent?.append(node);return node;};
-const phaseNames={waiting:'等待提交',running:'生成中',pausing:'中止中',interrupting:'中止中',paused:'原任务已停止',interrupted:'已中止',stopped:'已停止后续提交',failed:'生成失败',needs_input:'待补充',needs_recovery:'执行状态待核实',complete:'已完成',stale:'输入已变化'};
+const phaseNames={checking:'正在读取任务状态',waiting:'等待提交',running:'生成中',pausing:'中止中',interrupting:'中止中',paused:'原任务已停止',interrupted:'已中止',stopped:'已停止后续提交',failed:'生成失败',needs_input:'待补充',needs_recovery:'执行状态待核实',complete:'已完成',stale:'输入已变化'};
 const stageNames={local_queued:'本机排队',local_generating:'本机生成',preparing:'准备中',submitting:'提交平台',writing_back:'等待写回',verifying:'核对原任务',downloading:'下载中'};
 export function stageText(report,phase){
  if(phase==='pausing')return '正在中断本地任务';
@@ -34,13 +33,17 @@ export const generationTaskStyle=`
 `;
 
 export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],notify,prepareGeneration,getConfig,onUpdate=()=>{},onPrepared=()=>{},onReports=()=>{},canGenerate=()=>true,autoImageMode=false}){
- let alive=true,polling=false,submitting=false,epoch=0;const controlling=new Set();
-  const live=new Map(),localErrors=new Map(),discovered=new Map(),discoveredByTarget=new Map(),editGroups=new Map(),missingRequests=new Set(),attemptGroups=new Map(),attemptTargets=new Map();
+ let alive=true,polling=null,submitting=false,epoch=0;let discoveryKey='',discoveredAt=-Infinity;const controlling=new Set();
+  const live=new Map(),localErrors=new Map(),discovered=new Map(),discoveredByTarget=new Map(),editGroups=new Map(),missingRequests=new Set(),unconfirmedSubmissions=new Set(),attemptGroups=new Map(),attemptTargets=new Map();
  const buildInput=(table,fieldId,recordId,videoModes,mediaLimits)=>generationInput(table,fieldId,recordId,{autoImageMode,videoModes,mediaLimits});
  const targetKey=(recordId,fieldId)=>JSON.stringify([recordId,fieldId]);
- const targetReferences=(row,fieldId)=>[...new Map([...(row?.meta?.studioGenerationRefs?.[fieldId]||[]),...(discoveredByTarget.get(targetKey(row?.id,fieldId))?.values()||[])].map(ref=>[ref.requestId,ref])).values()].sort((a,b)=>(a.source.createdAt||0)-(b.source.createdAt||0));
- const reference=(row,fieldId)=>{const stable=identity(),refs=targetReferences(row,fieldId).filter(ref=>ref.source?.recordId===row?.id&&ref.source?.fieldId===fieldId&&(!stable||ref.source.documentId===stable.documentId&&ref.source.tableId===stable.tableId&&ref.source.nodeId===stable.nodeId));return refs.at(-1);};
- const allReferences=()=>{const table=getTable(),stable=identity(),owned=new Set(table.fields.filter(field=>isGeneration(field)&&!Object.hasOwn(table.meta?.liveSource?.fields||{},field.id)).map(field=>field.id));const refs=[...table.records.flatMap(row=>Object.values(row.meta?.studioGenerationRefs||{}).flat()),...discovered.values()];return [...new Map(refs.filter(ref=>owned.has(ref.source?.fieldId)&&table.records.some(row=>row.id===ref.source.recordId)&&(!stable||ref.source.documentId===stable.documentId&&ref.source.tableId===stable.tableId&&ref.source.nodeId===stable.nodeId)).map(ref=>[ref.requestId,ref])).values()];};
+ const owns=(ref,stable)=>!stable||(ref.source?.documentId===stable.documentId&&ref.source?.tableId===stable.tableId&&ref.source?.nodeId===stable.nodeId);
+ const targetReferences=(row,fieldId)=>{
+  const stable=identity(),refs=[...(row?.meta?.studioGenerationRefs?.[fieldId]||[]),...(discoveredByTarget.get(targetKey(row?.id,fieldId))?.values()||[])];
+  return [...new Map(refs.filter(ref=>ref?.source?.recordId===row?.id&&ref.source.fieldId===fieldId&&owns(ref,stable)).map(ref=>[ref.requestId,ref])).values()].sort((a,b)=>(a.source.createdAt||0)-(b.source.createdAt||0));
+ };
+ const reference=(row,fieldId)=>{const refs=targetReferences(row,fieldId),superseded=new Set(refs.map(ref=>ref.source.previous_request_id).filter(Boolean));return refs.filter(ref=>!superseded.has(ref.requestId)).at(-1);};
+ const allReferences=()=>{const table=getTable(),stable=identity(),owned=new Set(table.fields.filter(field=>isGeneration(field)&&!Object.hasOwn(table.meta?.liveSource?.fields||{},field.id)).map(field=>field.id));const rows=new Set(table.records.map(row=>row.id));const refs=[...table.records.flatMap(row=>Object.values(row.meta?.studioGenerationRefs||{}).flat()),...discovered.values()];return [...new Map(refs.filter(ref=>owned.has(ref?.source?.fieldId)&&rows.has(ref.source.recordId)&&owns(ref,stable)).map(ref=>[ref.requestId,ref])).values()];};
  const identity=()=>editor.taskIdentity;
   const applyReports=(tickets,reports)=>editor.applyAsync(tickets,table=>{
     for(const [index,ticket] of tickets.entries()){
@@ -58,16 +61,21 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
   const ref=reference(row,fieldId);
   if(!ref){const old=row?.meta?.generationColumns?.[fieldId];return old?{...old,phase:old.result?.url?'stale':'needs_recovery',legacy:true,error:'旧回执仅供查看；不会恢复旧执行通道'}:null;}
   const report=live.get(ref.requestId);
-  return {...ref,...report,phase:report?.preparation&&['rejected','fenced'].includes(report.preparation)&&!session.canReplace(ref.requestId)?'needs_recovery':report?.phase||'needs_recovery',needsOriginalFence:missingRequests.has(ref.requestId),...(localErrors.has(ref.requestId)?{error:localErrors.get(ref.requestId)}:{}),history:targetReferences(row,fieldId).filter(item=>item.requestId!==ref.requestId).map(item=>({...item,...live.get(item.requestId)}))};
+  return {...ref,...report,phase:report?.preparation&&['rejected','fenced'].includes(report.preparation)&&!session.canReplace(ref.requestId)?'needs_recovery':report?.phase||(missingRequests.has(ref.requestId)||unconfirmedSubmissions.has(ref.requestId)?'needs_recovery':'checking'),needsOriginalFence:missingRequests.has(ref.requestId),...(localErrors.has(ref.requestId)?{error:localErrors.get(ref.requestId)}:{}),history:targetReferences(row,fieldId).filter(item=>item.requestId!==ref.requestId).map(item=>({...item,...live.get(item.requestId)}))};
  }
  const projectTable=source=>{const table=structuredClone(source);for(const row of table.records){row.meta||={};row.meta.generationColumns=Object.fromEntries(table.fields.filter(isGeneration).map(field=>[field.id,stateFor(row,field.id)]).filter(([,value])=>value));}return table;};
  const projectedTable=()=>projectTable(getTable());
  // No generation columns means no generation capsules; preserve the public full projection.
  const taskSnapshots=()=>{const table=getTable();if(!table.fields.some(field=>field.presentation==='generation'))return [];const ids=new Set(table.records.map(row=>row.id)),archived=getArchivedRows().filter(row=>!ids.has(row.id));return generationTaskSnapshots(projectTable(archived.length?{...table,records:[...table.records,...archived]}:table),live,editGroups);};
+ function remember(ref){
+  discovered.set(ref.requestId,ref);const target=targetKey(ref.source.recordId,ref.source.fieldId),bucket=discoveredByTarget.get(target)||new Map();
+  bucket.set(ref.requestId,ref);discoveredByTarget.set(target,bucket);
+ }
  function ingest(response){
   const accepted=[],touched=new Set();
   for(const report of response.jobs||[])if(session.ingest(report)){
-   live.set(report.requestId,report);missingRequests.delete(report.requestId);localErrors.delete(report.requestId);accepted.push(report);
+   if(/^[a-f0-9]{64}$/.test(report.source?.inputDigest||''))remember({requestId:report.requestId,inputDigest:report.source.inputDigest,source:report.source,model:report.source.model});
+   live.set(report.requestId,report);unconfirmedSubmissions.delete(report.requestId);missingRequests.delete(report.requestId);localErrors.delete(report.requestId);accepted.push(report);
    const target=attemptTargets.get(report.requestId);
    if(target){attemptGroups.get(target)?.received.add(report.requestId);touched.add(target);}
    else session.apply(report.requestId);
@@ -105,7 +113,7 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
    const table=getTable(),candidates=unsubmittedOnly||allCurrentRows?table.records:recordId?table.records.filter(row=>row.id===recordId):generationRows(table,fieldId),rows=unsubmittedOnly?candidates.filter(row=>!reference(row,fieldId)&&!stateFor(row,fieldId)&&!row.values[fieldId]?.length):candidates,jobs=[];
    const owner=generationConfigField(table,fieldId),capabilities=new Map();
    for(const row of rows){
-    const old=stateFor(row,fieldId);if(old&&!old.legacy&&['waiting','running','pausing','interrupting','needs_recovery'].includes(old.phase))throw new Error('请先核对原任务，未知状态不能直接创建新任务');
+    const old=stateFor(row,fieldId);if(old&&!old.legacy&&['waiting','running','pausing','interrupting','checking','needs_recovery'].includes(old.phase))throw new Error('请先核对原任务，未知状态不能直接创建新任务');
     const config=rowGenerationConfig(row,owner.id,owner.generation);
     if(!capabilities.has(config.model))capabilities.set(config.model,await modelCapabilities(config));
     const capability=capabilities.get(config.model),modes=capability?.schema?.properties?.modeType?.items;
@@ -123,7 +131,7 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
     }
    }
    if(!jobs.length)throw new Error('没有可生成的行，请补充提示词或检查任务状态');
-   await poll(true);if(unsubmittedOnly&&rows.some(row=>reference(row,fieldId)||stateFor(row,fieldId)||row.values[fieldId]?.length))throw new Error('任务状态已变化，请重新检查尚未生成的任务');if(rows.some(row=>['waiting','running','pausing','interrupting','needs_recovery'].includes(stateFor(row,fieldId)?.phase)))throw new Error('账本中仍有原任务，请先恢复查询');
+   await poll(true);if(unsubmittedOnly&&rows.some(row=>reference(row,fieldId)||stateFor(row,fieldId)||row.values[fieldId]?.length))throw new Error('任务状态已变化，请重新检查尚未生成的任务');if(rows.some(row=>['waiting','running','pausing','interrupting','checking','needs_recovery'].includes(stateFor(row,fieldId)?.phase)))throw new Error('账本中仍有原任务，请先恢复查询');
    if(!alive||captured!==epoch||!canGenerate()||guards.some(ticket=>!editor.canAsync(ticket)))throw new Error('预检期间输入或工作流已变化，未提交');
    const stable=identity(),group='generation:'+crypto.randomUUID(),createdAt=Date.now();for(const job of jobs)editGroups.set(job.requestId,group);
    const byTarget=new Map();for(const job of jobs){const key=targetKey(job.input.recordId,fieldId);byTarget.set(key,[...(byTarget.get(key)||[]),job]);}
@@ -140,7 +148,7 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
    for(const job of jobs){const ref=getTable().records.find(row=>row.id===job.input.recordId).meta.studioGenerationRefs[fieldId].find(ref=>ref.requestId===job.requestId),ticket=editor.beginAsync({recordId:job.input.recordId,fieldId},job.requestId);if(ref.source.inputVersion!==ticket.inputVersion)throw new Error('输入版本已变化，未提交');session.watch(ref,ticket);job.source=ref.source;}
    const response=await request('submit',{jobs:jobs.map(({requestId,input,source})=>({requestId,input,source}))});
    if(alive&&captured===epoch)ingest(response);
-  }catch(error){if(alive&&captured===epoch){notify(error.message);if(prepared.length)onReports(prepared.map(job=>({requestId:job.requestId,source:job.source,phase:'needs_recovery',error:error.message})));}}finally{for(const ticket of guards)editor.releaseAsync(ticket);submitting=false;decorate();}
+  }catch(error){if(alive&&captured===epoch){notify(error.message);if(prepared.length){for(const job of prepared){unconfirmedSubmissions.add(job.requestId);localErrors.set(job.requestId,error.message);}onReports(prepared.map(job=>({requestId:job.requestId,source:job.source,phase:'needs_recovery',error:error.message})));}}}finally{for(const ticket of guards)editor.releaseAsync(ticket);submitting=false;decorate();}
  }
  async function control(action,states){
   const ids=[...new Set(states.filter(state=>!state.legacy&&state?.requestId&&!controlling.has(state.requestId)).map(state=>state.requestId))];if(!ids.length)return;
@@ -150,24 +158,43 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
  async function pause(states){return control('pause',states);}
  async function interrupt(states){
   if(!states.some(state=>!state.legacy))return;
-  const label=states.length===1?'确定中止本轮生成？已有结果与费用记录保留。':`确定中止本轮 ${states.length} 个任务？停止后续派发，已有结果与费用记录保留。`;
+  const targets=states.filter(state=>!state.legacy&&state.controls?.interrupt!==false&&!['pausing','interrupting'].includes(state.phase)&&state.state!=='cancelled');
+  if(!targets.length){notify('当前任务无法中止，继续跟踪原任务');return;}
+  const label=targets.length===1?'确定中止本轮生成？已有结果与费用记录保留。':`确定中止本轮 ${targets.length} 个任务？停止后续派发，已有结果与费用记录保留。`;
   if(typeof window!=='undefined'&&typeof window.confirm==='function'&&!window.confirm(label))return;
-  return control('interrupt',states);
+  return control('interrupt',targets);
  }
  async function continueTasks(states){return control('continue',states);}
  async function restartOriginal(fieldId,recordId,state){
-  if(!alive||submitting||!state?.requestId||state.legacy)return;
-  const captured=epoch,newRequestId=crypto.randomUUID(),ticket=editor.beginAsync({recordId,fieldId},newRequestId);submitting=true;decorate();
+  if(!alive||submitting||!state?.requestId||state.legacy||state.controls?.restart!==true)return;
+  const latest=reference(getTable().records.find(row=>row.id===recordId),fieldId);if(latest?.requestId!==state.requestId){notify('已有后续请求，请先查看当前任务');return;}
+  const captured=epoch,newRequestId=crypto.randomUUID(),guard=editor.beginAsync({recordId,fieldId},newRequestId);
+  const source={...state.source,previous_request_id:state.requestId},ref={requestId:newRequestId,inputDigest:source.inputDigest,source,model:source.model};
+  let reserved=false;submitting=true;decorate();
   try{
-   const response=await request('restart',{jobs:[{requestId:state.requestId,newRequestId}]});if(!alive||captured!==epoch||!editor.canAsync(ticket))throw new Error('工作流已变化，重启结果仅保留在账本');
-   const report=response.jobs?.find(item=>item.requestId===newRequestId);if(!report)throw new Error('重启任务未返回新身份');
-   const ref={requestId:newRequestId,inputDigest:report.source?.inputDigest||report.inputFingerprint,source:report.source,model:report.source?.model};session.watch(ref);ingest({jobs:[report]});
-   editor.applyAsync(ticket,table=>{const row=table.records.find(item=>item.id===recordId);row.meta||={};row.meta.studioGenerationRefs||={};row.meta.studioGenerationRefs[fieldId]||=[];row.meta.studioGenerationRefs[fieldId].push(structuredClone(ref));});
-  }catch(error){notify(error.message);}finally{editor.releaseAsync(ticket);submitting=false;if(alive)decorate();}
+   if(source.recordId!==recordId||source.fieldId!==fieldId||!identity()||!owns(ref,identity()))throw new Error('重启任务与当前工作流不匹配');
+   // Record the new identity before the write. A lost HTTP acknowledgement must not authorize a second restart.
+   if(editor.applyAsync([guard],table=>{const row=table.records.find(item=>item.id===recordId);row.meta||={};row.meta.studioGenerationRefs||={};row.meta.studioGenerationRefs[fieldId]||=[];row.meta.studioGenerationRefs[fieldId].push(structuredClone(ref));})===false)throw new Error('工作流已变化，未重启任务');
+   reserved=true;session.watch(ref);
+   const current=editor.beginAsync({recordId,fieldId},newRequestId);
+   let input,matches=false;
+   try{input=buildInput(getTable(),fieldId,recordId);matches=await generationInputDigest(input)===ref.inputDigest;}
+   catch{/* The frozen input may differ from the current row. Keep the task reference without granting writeback. */}
+   if(matches&&alive&&captured===epoch&&editor.canAsync(current)){
+    session.watch(ref,current);onPrepared([{requestId:newRequestId,source,input}]);
+   }else editor.releaseAsync(current);
+   if(!alive||captured!==epoch)throw new Error('工作流已变化，未重启任务');
+   const response=await request('restart',{jobs:[{requestId:state.requestId,newRequestId}]});
+   if(!alive||captured!==epoch)return;
+   const report=response.jobs?.find(item=>item.requestId===newRequestId);
+   if(!report||!session.ingest(report))throw new Error('重启回执未能核实，请查询新请求');
+   ingest({jobs:[report]});
+  }catch(error){if(alive&&captured===epoch){if(reserved){unconfirmedSubmissions.add(newRequestId);localErrors.set(newRequestId,error.message);}notify(error.message);}}
+  finally{editor.releaseAsync(guard);submitting=false;if(alive)decorate();}
  }
  function controlAllowed(state,name){
   if(state?.controls&&Object.hasOwn(state.controls,name))return state.controls[name]===true;
-  if(name==='restart')return Boolean(getModelCatalog().get(state?.model)?.capability?.control?.restart);
+  if(name==='restart')return false;
   return true;
  }
  async function reviewResult(fieldId,recordId,requestId){
@@ -201,10 +228,37 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
   }
  }
  async function poll(whileSubmitting=false){
-  if(!alive||submitting&&!whileSubmitting)return;if(polling){if(whileSubmitting)throw new Error('任务查询尚未完成，请稍后重试');return;}const captured=epoch;let refs=allReferences();polling=true;
-  try{const stable=identity();if(stable){let offset=0;do{const response=await request('status',{source:{documentId:stable.documentId,tableId:stable.tableId,nodeId:stable.nodeId},limit:500,offset});if(!alive||captured!==epoch)return;for(const report of response.jobs||[])if(report.source?.documentId===stable.documentId&&report.source.tableId===stable.tableId&&report.source.nodeId===stable.nodeId&&/^[a-f0-9]{64}$/.test(report.source.inputDigest||'')){const ref={requestId:report.requestId,inputDigest:report.source.inputDigest,source:report.source,model:report.source.model};discovered.set(ref.requestId,ref);const key=targetKey(ref.source.recordId,ref.source.fieldId),bucket=discoveredByTarget.get(key)||new Map();bucket.set(ref.requestId,ref);discoveredByTarget.set(key,bucket);session.watch(ref);}ingest(response);offset=response.nextOffset;}while(Number.isSafeInteger(offset)&&offset>0);}refs=allReferences();for(const ref of refs)session.watch(ref);const ids=[...new Set(refs.map(ref=>ref.requestId))];for(let offset=0;offset<ids.length;offset+=500){await pollTaskIds(ids.slice(offset,offset+500),captured);if(!alive||captured!==epoch)return;}}
-  catch(error){if(whileSubmitting)throw error;if(alive&&captured===epoch){for(const ref of refs)localErrors.set(ref.requestId,'无法同步任务状态：'+error.message);onReports(refs.map(ref=>({...ref,phase:'needs_recovery',error:'无法同步任务状态：'+error.message})));decorate();}}
-  finally{polling=false;}
+  if(!alive||submitting&&!whileSubmitting)return;
+  if(polling){if(!whileSubmitting)return;await polling;if(!alive)return;}
+  const run=readPoll(whileSubmitting);polling=run;
+  try{await run;}finally{if(polling===run)polling=null;}
+ }
+ async function readPoll(whileSubmitting){
+  const captured=epoch;let refs=allReferences();if(!refs.length&&!getTable().fields.some(isGeneration))return;
+  try{
+   const stable=identity(),key=stable&&JSON.stringify([stable.documentId,stable.tableId,stable.nodeId]),seen=new Set();
+   if(stable&&(whileSubmitting||discoveryKey!==key||Date.now()-discoveredAt>=60000)){
+    let offset=0;
+    do{
+     const response=await request('status',{source:{documentId:stable.documentId,tableId:stable.tableId,nodeId:stable.nodeId},limit:500,offset});
+     if(!alive||captured!==epoch)return;
+     for(const report of response.jobs||[]){
+      if(report.source?.documentId!==stable.documentId||report.source.tableId!==stable.tableId||report.source.nodeId!==stable.nodeId||!/^[a-f0-9]{64}$/.test(report.source.inputDigest||''))continue;
+      const ref={requestId:report.requestId,inputDigest:report.source.inputDigest,source:report.source,model:report.source.model};
+      session.watch(ref);seen.add(ref.requestId);
+     }
+     ingest(response);offset=response.nextOffset;
+    }while(Number.isSafeInteger(offset)&&offset>0);
+    discoveryKey=key;discoveredAt=Date.now();
+   }
+   refs=allReferences();
+   for(const ref of refs)session.watch(ref);
+   const ids=refs.map(ref=>ref.requestId).filter(id=>!seen.has(id)&&!['succeeded','failed','cancelled'].includes(live.get(id)?.state));
+   for(let offset=0;offset<ids.length;offset+=500){await pollTaskIds(ids.slice(offset,offset+500),captured);if(!alive||captured!==epoch)return;}
+  }catch(error){
+   if(whileSubmitting)throw error;
+   if(alive&&captured===epoch){for(const ref of refs)if(!live.has(ref.requestId))localErrors.set(ref.requestId,'无法同步任务状态：'+error.message);decorate();}
+  }
  }
  function refreshLive(){
   for(const status of editor.root.querySelectorAll('.generation-cell-state[data-request-id]')){
@@ -230,7 +284,7 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
    const actions=header?.querySelector('.generation-actions');
    if(actions){
     const states=table.records.flatMap(r=>{const report=stateFor(r,field.id);return report?[report,...(report.history||[])]:[];});
-    const action=states.some(s=>['waiting','running','pausing','interrupting'].includes(s?.phase))?'interrupt':'';
+    const action=states.some(s=>s?.controls?.interrupt!==false&&['waiting','running'].includes(s?.phase))?'interrupt':'';
     const previous=actions.querySelector('[data-generation-control]');
     if(previous?.dataset.generationControl!==action){
      previous?.remove();
@@ -258,10 +312,10 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
      el('span',status,stageText(live.get(state.requestId),phase)).className='generation-stage';
     }
     else if(state){const indicator=tableIcon(button(label,()=>notify(label)),phase==='complete'?'check-line':phase==='paused'?'pause-fill':'error-warning-line',label);indicator.classList.add('generation-state-icon');status.append(indicator);}
-    if(busy&&!['pausing','interrupting'].includes(phase)&&(controlAllowed(state,'pause')||controlAllowed(state,'interrupt'))){
+    if(busy&&!['pausing','interrupting'].includes(phase)&&controlAllowed(state,'interrupt')){
      status.append(tableIcon(button('中止此行',()=>interrupt([state])),'stop-line','中止当前任务；外部费用不会自动撤销'));
     }
-    if(!busy){const pausedPending=state?.phase==='paused'&&state?.state==='pending',recover=!state?.legacy&&(phase==='needs_recovery'||phase==='stopped'),retry=Boolean(state);const actionLabel=pausedPending?'中止原序列':recover?'核对原任务':retry?'重新生成':'生成此行';const actionButton=tableIcon(button(actionLabel,()=>pausedPending?interrupt([state]):generate(field.id,row.id,recover)),retry?'restart-line':'play-line',actionLabel);if(recover&&state?.recovery?.available===false){actionButton.disabled=true;actionButton.title=state.recovery.message||generationErrorText(state.recovery.reason);}status.append(actionButton);
+    if(!busy&&phase!=='checking'){const pausedPending=state?.phase==='paused'&&state?.state==='pending',recover=!state?.legacy&&(phase==='needs_recovery'||phase==='stopped'),retry=Boolean(state);const actionLabel=pausedPending?'中止原序列':recover?'核对原任务':retry?'重新生成':'生成此行';const actionButton=tableIcon(button(actionLabel,()=>pausedPending?interrupt([state]):generate(field.id,row.id,recover)),retry?'restart-line':'play-line',actionLabel);if(recover&&state?.recovery?.available===false){actionButton.disabled=true;actionButton.title=state.recovery.message||generationErrorText(state.recovery.reason);}status.append(actionButton);
     }
     if(state?.needsOriginalFence&&!state?.legacy)status.append(tableIcon(button('封存原请求',()=>fenceOriginal(field.id,row.id)),'stop-line','明确阻止原请求以后提交；已执行的任务不会被覆盖'));
     if(phase==='paused'&&!state?.legacy)status.append(tableIcon(button('按当前输入重新生成',()=>generate(field.id,row.id,false)),'play-line','明确创建新任务；原任务回执保留'));
@@ -284,5 +338,5 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
   if(refresh)refreshLive();
  }
  const timer=setInterval(()=>void poll(),3000);
-  return {reviewResult,fenceOriginal,stateFor,projectedTable,tasks:trackTaskCompletion(taskSnapshots),generate,generateBatch:fieldId=>generate(fieldId,null,false,false,true),pause,interrupt,restartOriginal,resume,decorate,get submitting(){return submitting;},invalidate(){epoch++;session.invalidate();},destroy(){alive=false;epoch++;session.dispose();clearInterval(timer);controlling.clear();live.clear();localErrors.clear();discovered.clear();discoveredByTarget.clear();editGroups.clear();missingRequests.clear();attemptGroups.clear();attemptTargets.clear();}};
+  return {reviewResult,fenceOriginal,stateFor,projectedTable,tasks:trackTaskCompletion(taskSnapshots),generate,generateBatch:fieldId=>generate(fieldId,null,false,false,true),pause,interrupt,restartOriginal,resume,decorate,get submitting(){return submitting;},invalidate(){epoch++;discoveredAt=-Infinity;session.invalidate();},destroy(){alive=false;epoch++;session.dispose();clearInterval(timer);controlling.clear();live.clear();localErrors.clear();discovered.clear();discoveredByTarget.clear();editGroups.clear();missingRequests.clear();unconfirmedSubmissions.clear();attemptGroups.clear();attemptTargets.clear();}};
 }

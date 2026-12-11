@@ -15,3 +15,5 @@ Focused checks, from the repository root:
 ```powershell
 python -m unittest discover -s tests/generation -p "test_*.py" -v
 ```
+
+Cancellation checks both task and request under the queue mutex. When the host provides a per-prompt interrupt hook, it can stop one owned run while other prompts are waiting. Legacy global interruption requires exactly one owned runner. Native history confirms the final state.

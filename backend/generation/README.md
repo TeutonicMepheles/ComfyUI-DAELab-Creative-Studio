@@ -10,6 +10,10 @@ Cloud capacity limits active dispatch workers. A worker releases its permit when
 
 Resolve incoming native/view paths through AssetCatalog before matching stored references. Windows case and separator aliases must keep the same rooted identity; never replace this with string lowercasing or a bypass of receipt ownership.
 
+A live dispatch owns its observer. Reopening reads its current ledger state. Recovery of a confirmed original execution can resume polling that provider task ID. It never submits a replacement.
+
+Status views reuse a verified receipt for up to 60 seconds if its filesystem identity, size and timestamps remain unchanged. Explicit result reads still verify the full content hash. H3 video preparation shares the transcode limit with previews and exports.
+
 Focused checks, from the repository root:
 
 ```powershell

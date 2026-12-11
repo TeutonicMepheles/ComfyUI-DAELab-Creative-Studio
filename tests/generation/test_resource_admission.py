@@ -361,6 +361,12 @@ class LedgerCapacityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(gate.snapshot()['resources']['cloud']['retained'], 0)
         self.assertEqual(gate.snapshot()['resources']['cloud']['active'], 0)
         self.assertEqual(self.fake.creates, ['moving'])
+        # Let the recovered original reach a terminal observation before removing SQLite.
+        async def finished(task_id, snapshot):
+            return Observation('failed', task_id, error_code='fixture_completed')
+        self.fake.query = finished
+        await restarted.wait_idle()
+        self.assertEqual(self.fake.creates, ['moving'])
 
     async def test_resource_reservation_read_is_single_select_and_never_reconciles_facts(self):
         from contextlib import contextmanager

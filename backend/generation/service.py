@@ -5,6 +5,9 @@ All durable facts live in JobLedger. Worker references are lifecycle handles onl
 from ..providers.prompt_rewrite import REWRITE_ERRORS, RewriteResultError, checked_result
 
 import asyncio
+import threading
+import time
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 import json
 import re
@@ -36,7 +39,7 @@ MODELS[HIGH_VIDEO_MODEL] = 'local-h3-high'
 MODELS[HIGH_REFERENCE_VIDEO_MODEL] = 'local-h3-reference-high'
 MODELS.update({model: provider.id for provider in (SeedanceProvider, MinimaxProvider, ComfyImageProvider) for model in provider.models})
 _BARRIERS = {'rejected', 'fenced'}
-_SCOPE_IDS = {'documentId', 'tableId', 'nodeId', 'recordId', 'fieldId', 'workflowSession', 'groupId'}
+_SCOPE_IDS = {'documentId', 'tableId', 'nodeId', 'recordId', 'fieldId', 'workflowSession', 'groupId', 'previous_request_id'}
 _SCOPE_KEYS = _SCOPE_IDS | {'epoch', 'inputVersion', 'inputDigest', 'model', 'createdAt', 'operation', 'groupIndex', 'groupCount'}
 
 
@@ -51,6 +54,8 @@ class GenerationService:
         self._workers, self._locks = {}, weakref.WeakValueDictionary()
         self._cancel_locks = weakref.WeakValueDictionary()
         self._progress = {}
+        self._display_receipts = OrderedDict()
+        self._display_lock = threading.Lock()
         self.barrier_namespace = identity(barrier_namespace, 'barrier namespace') if barrier_namespace is not None else None
         self.owner_session = identity(owner_session, 'host session ID') if owner_session is not None else None
 
@@ -71,21 +76,21 @@ class GenerationService:
                     'query': getattr(provider, 'supports_query', False),
                     'lookup': getattr(provider, 'supports_lookup', False),
                     'cancel': getattr(provider, 'supports_cancel', False),
-                    'interrupt': provider.execution_kind in {'local', 'media'},
+                    'interrupt': bool(getattr(provider, 'supports_cancel', False)),
                     'restart': provider.execution_kind in {'local', 'media'},
                 }, 'progress': {'numeric': getattr(provider, 'supports_progress', False)}}
 
     def _controls(self, job):
         provider = self.providers.get(job['provider'])
         terminal = job['state'] in TERMINAL_STATES
-        active = not terminal
-        precise = bool(provider and (provider.execution_kind in {'local', 'media'} or getattr(provider, 'supports_cancel', False)))
+        active = job['state'] in {'submitting', 'submitted', 'running', 'fetching'}
+        precise = bool(provider and getattr(provider, 'supports_cancel', False))
         stopped = job.get('control_intent') == 'stop' and job['state'] == 'pending'
         return {
             'pause': (job['state'] == 'pending' and not stopped) or (active and precise),
             'resume': job.get('control_intent') in {'pause', 'stop'} and job['state'] in {'pending', 'cancelled'} and job.get('result') is None,
             'interrupt': (job['state'] == 'pending' and not stopped) or (active and precise),
-            'restart': terminal and bool(provider and provider.execution_kind in {'local', 'media'}),
+            'restart': terminal and not self._barrier(job) and bool(provider and provider.execution_kind in {'local', 'media'}),
         }
 
     def model_catalog(self):
@@ -267,7 +272,11 @@ class GenerationService:
                 elif 'config' not in data and len(media_items) > 1:
                     raise InvalidInput('Text tasks accept at most one reference image.')
                 media = [await complete_blocking(freeze_reference, self.assets, value) for value in media_items]
-                prepared = await complete_blocking(provider.build, data, media, request_id)
+                if getattr(provider, 'reference', False) and any(asset['kind'] == 'video' for asset in media):
+                    async with self.resources.lease('transcode'):
+                        prepared = await complete_blocking(provider.build, data, media, request_id)
+                else:
+                    prepared = await complete_blocking(provider.build, data, media, request_id)
                 snapshot = {'version': 1, 'preparation': 'ready', 'requestFingerprint': request_fingerprint, 'resource': provider.resource,
                             'request_id': request_id, 'input': data, 'media': media, 'prepared': prepared}
                 clean_json(snapshot)
@@ -371,20 +380,25 @@ class GenerationService:
         # caller cancellation cannot split this cleanup after the durable commit.
         def settle():
             job = self.jobs.get(request_id)
-            if job['state'] in TERMINAL_STATES:
+            if job['state'] == 'cancelled' and job['attempt'] == 0:
+                self.resources.cancel_waiters(request_id)
+            elif job['state'] in TERMINAL_STATES:
                 self.resources.release(request_id)
         await complete_blocking(settle)
+
+    def _dispatchable(self, job):
+        return job['state'] == 'pending' and not (self._barrier(job) or job['cancel_requested'] or job.get('control_intent'))
 
     async def dispatch(self, request_id, *, before_submit=None):
         async with self._lock(request_id):
             job = (await complete_blocking(self.jobs.get, request_id))
-            if job['state'] != 'pending' or self._barrier(job):
+            if not self._dispatchable(job):
                 return job
             provider = self._owner(job)
             try:
                 async with self._lease(provider, request_id):
                     job = (await complete_blocking(self.jobs.get, request_id))
-                    if job['state'] != 'pending' or job['cancel_requested']:
+                    if not self._dispatchable(job):
                         return job
                     if before_submit is not None and not before_submit():
                         return job
@@ -393,15 +407,19 @@ class GenerationService:
                         checked = (await complete_blocking(self.assets.validate_reference, media['reference_id']))
                         if not checked['usable'] or checked['content_sha256'] != media['sha256']:
                             raise SubmissionRejected('Frozen input is unavailable.')
-                    if before_submit is not None and not before_submit():
-                        return (await complete_blocking(self.jobs.get, request_id))
+                    job = await complete_blocking(self.jobs.get, request_id)
+                    if not self._dispatchable(job) or before_submit is not None and not before_submit():
+                        return job
                     job = (await complete_blocking(self.jobs.begin_submission, request_id, expected_version=job['version'],
                                                   owner_session=self.owner_session))
                     # The durable claim may have waited on SQLite in a worker.
                     # Recheck loop-owned permission after that await, before any
                     # external call. A claim alone is not provider execution.
+                    attempt_id = job['attempt_id']
                     job = await complete_blocking(self.jobs.get, request_id)
-                    if job['cancel_requested'] or before_submit is not None and not before_submit():
+                    if job['cancel_requested'] or job.get('control_intent') in {'pause', 'interrupt'}:
+                        return await complete_blocking(self.jobs.cancel_before_create, request_id, attempt_id)
+                    if before_submit is not None and not before_submit():
                         return await complete_blocking(self._transition, job, 'failed', error_code='stopped_before_provider_create')
                     try:
                         observation = await provider.create(request_id, job['snapshot'])
@@ -409,7 +427,7 @@ class GenerationService:
                         return (await complete_blocking(self._transition, (await complete_blocking(self.jobs.get, request_id)), 'failed', error_code='definitely_rejected'))
                     except BaseException as error:
                         return (await complete_blocking(self._transition, (await complete_blocking(self.jobs.get, request_id)), 'unknown', error_code='submission_unknown', task_id=getattr(error, 'task_id', None)))
-                    job = await self._observe((await complete_blocking(self.jobs.get, request_id)), observation)
+                    job = await self._apply_observation(job, observation)
                     for _ in range(self.poll_limit):
                         if job['state'] in TERMINAL_STATES or job['state'] in {'unknown', 'needs_recovery'}:
                             return job
@@ -421,6 +439,8 @@ class GenerationService:
             except Exception:
                 current = (await complete_blocking(self.jobs.get, request_id))
                 if current['state'] == 'pending':
+                    if not self._dispatchable(current):
+                        return current
                     claimed = (await complete_blocking(self.jobs.begin_submission, request_id, expected_version=current['version'],
                                                       owner_session=self.owner_session))
                     return (await complete_blocking(self._transition, claimed, 'failed', error_code='preflight_unavailable'))
@@ -474,6 +494,8 @@ class GenerationService:
                 if 0 <= progress <= 100 and not (previous and previous['attempt'] == job['attempt'] and progress < previous['value']):
                     self._progress[job['request_id']] = {'value': float(progress), 'stage': str(observation.stage or (observation.metadata or {}).get('stage') or 'generating'),
                                                          'attempt': job['attempt'], 'updatedAt': datetime.now(timezone.utc).isoformat()}
+            if job['state'] == 'needs_recovery' and observation.state == 'submitted':
+                return await complete_blocking(self._transition, job, 'submitted', task_id=observation.task_id)
             if job['state'] in {'submitted', 'needs_recovery'} and observation.state == 'running':
                 return (await complete_blocking(self._transition, job, 'running'))
             return job
@@ -527,10 +549,25 @@ class GenerationService:
                 continue
         raise Conflict('Original submission receipt is contended; reconcile the same request identity.')
 
+    async def _apply_observation(self, original, observation):
+        # A cancel or pause changes the row version while a provider result is
+        # in flight. Retry the existing observation, never the external request.
+        for _ in range(4):
+            job = await complete_blocking(self.jobs.get, original['request_id'])
+            if job['attempt'] != original['attempt'] or job['state'] in TERMINAL_STATES:
+                return job
+            try:
+                return await self._observe(job, observation)
+            except Conflict:
+                current = await complete_blocking(self.jobs.get, job['request_id'])
+                if current['version'] == job['version']:
+                    raise
+        return await complete_blocking(self.jobs.get, original['request_id'])
+
     async def _query(self, job, provider, *, report_failure=False):
         try:
             observation = await provider.query(job['provider_task_id'], job['snapshot'])
-            return await self._observe((await complete_blocking(self.jobs.get, job['request_id'])), observation)
+            return await self._apply_observation(job, observation)
         except Exception:
             current = (await complete_blocking(self.jobs.get, job['request_id']))
             if report_failure and current['state'] not in TERMINAL_STATES:
@@ -541,15 +578,51 @@ class GenerationService:
 
     async def recover(self, request_id):
         try:
-            return await self._recover(request_id)
+            current = await complete_blocking(self.jobs.get, request_id)
+            worker = self._workers.get(request_id)
+            if worker is not None and worker is not asyncio.current_task() and not worker.done():
+                return current  # Dispatch already owns and tracks this execution.
+            if self.owner_session and current['state'] in {'submitting', 'submitted', 'running', 'fetching'}:
+                owner = await complete_blocking(self.jobs.current_attempt_owner_session, request_id)
+                if owner and owner != self.owner_session:
+                    return current  # Another host's queue is not evidence about this task.
+            job = await self._recover(request_id)
+            if job['state'] in {'submitted', 'running'} and job['provider_task_id']:
+                task = self._workers.get(request_id)
+                if task is asyncio.current_task():
+                    task.add_done_callback(lambda _: self._schedule(request_id, self._track_original(request_id)))
+                else:
+                    self._schedule(request_id, self._track_original(request_id))
+            return job
         finally:
             await self._release_terminal_capacity(request_id)
+
+    async def _track_original(self, request_id):
+        # Only inspect the previously confirmed execution. Never acquire a
+        # submission claim or create a replacement when tracking is interrupted.
+        async with self._lock(request_id):
+            for _ in range(self.poll_limit):
+                await asyncio.sleep(self.poll_interval)
+                job = await complete_blocking(self.jobs.get, request_id)
+                if job['state'] not in {'submitted', 'running'} or not job['provider_task_id']:
+                    return
+                result = await self._query(job, self._owner(job))
+                if result['state'] in TERMINAL_STATES:
+                    await self._release_terminal_capacity(request_id)
+                    return
+                if result['state'] not in {'submitted', 'running'}:
+                    return
+            job = await complete_blocking(self.jobs.get, request_id)
+            if job['state'] in {'submitted', 'running'}:
+                await complete_blocking(self._transition, job, 'needs_recovery', error_code='tracking_limit')
 
     def _recovery_availability(self, job):
         provider = self.providers.get(job['provider'])
         queryable = bool(provider and (job['provider_task_id'] and getattr(provider, 'supports_query', False) or job['state'] == 'unknown' and getattr(provider, 'supports_lookup', False)))
         limited = job['state'] in {'unknown', 'needs_recovery', 'fetching'} and job['recovery_count'] >= 3
-        reason = 'recovery_limit_reached' if limited else 'original_query_unavailable' if not queryable or job['state'] in TERMINAL_STATES or job['state'] == 'pending' else ''
+        if job['state'] in TERMINAL_STATES or job['state'] == 'pending' or (not queryable and job['state'] in {'submitting', 'running', 'submitted'}):
+            return {'available': False, 'reason': '', 'message': '', 'attempts': job['recovery_count'], 'limit': 3}
+        reason = 'recovery_limit_reached' if limited else 'original_query_unavailable' if not queryable else ''
         messages = {'recovery_limit_reached': '原任务核对次数已用尽，远端结果仍待确认；仍可查看旧任务与已有结果。未重新提交生成。',
                     'original_query_unavailable': '当前无法查询原任务，请查看原任务记录及已有结果。未重新提交生成。'}
         return {'available': not reason, 'reason': reason, 'message': messages.get(reason, ''), 'attempts': job['recovery_count'], 'limit': 3}
@@ -616,13 +689,20 @@ class GenerationService:
             raise InvalidTransition('This provider cannot interrupt the submitted execution; continue tracking the original task.')
         controlled = (await complete_blocking(self.jobs.record_control, request_id, 'interrupt', expected_version=job['version']))
         if controlled['state'] == 'cancelled':
+            await self._release_terminal_capacity(request_id)
             return controlled
         return await self.cancel(request_id)
 
     async def continue_task(self, request_id):
         job = (await complete_blocking(self.jobs.get, request_id))
         resumed = (await complete_blocking(self.jobs.resume_paused, request_id, expected_version=job['version']))
-        self._schedule(request_id, self.dispatch(request_id))
+        previous = self._workers.get(request_id)
+        if previous is not None and not previous.done():
+            # An earlier paused worker can still be returning. Recheck the
+            # ledger after it exits so resuming in that window is not lost.
+            previous.add_done_callback(lambda _: self._schedule(request_id, self.dispatch(request_id)))
+        else:
+            self._schedule(request_id, self.dispatch(request_id))
         return resumed
 
     async def restart(self, request_id, new_request_id):
@@ -721,6 +801,33 @@ class GenerationService:
             self.assets.validate_result_receipt(job['result'])
         return job['result']
 
+    def _verify_display_receipt(self, request_id, receipt):
+        """Cache display-only verification. Explicit result reads always rehash."""
+        def stamp():
+            values = []
+            for item in receipt['items']:
+                asset = self.assets.get(item['asset_id'])
+                ref = next(r for r in asset['references'] if r['reference_id'] == item['reference_id'])
+                path, _ = self.assets.resolve_reference(ref['root_key'], ref['relative_path'])
+                stat = path.stat()
+                values.append((item['sha256'], str(path), stat.st_dev, stat.st_ino, stat.st_size,
+                               stat.st_mtime_ns, stat.st_ctime_ns))
+            return tuple(values)
+        before = stamp()
+        with self._display_lock:
+            cached = self._display_receipts.get(request_id)
+            if cached and cached[0] == before and time.monotonic() < cached[1]:
+                self._display_receipts.move_to_end(request_id)
+                return
+        self.assets.validate_result_receipt(receipt)
+        if before != stamp():
+            raise Conflict('Result changed during display verification.')
+        with self._display_lock:
+            self._display_receipts[request_id] = (before, time.monotonic() + 60)
+            self._display_receipts.move_to_end(request_id)
+            if len(self._display_receipts) > 512:
+                self._display_receipts.popitem(last=False)
+
     def public(self, request_id):
         job = self.jobs.get(request_id)
         phases = {'pending': 'waiting', 'submitting': 'running', 'submitted': 'running', 'running': 'running', 'fetching': 'running', 'succeeded': 'complete', 'cancelled': 'paused', 'unknown': 'needs_recovery'}
@@ -758,7 +865,9 @@ class GenerationService:
             result['phase'] = 'interrupting' if control_intent == 'interrupt' else 'pausing'
         if job['state'] == 'succeeded':
             try:
-                receipt = self.completed_result(request_id)
+                receipt = job['result']
+                if receipt['kind'] == 'assets':
+                    self._verify_display_receipt(request_id, receipt)
                 result['receipt'] = receipt
                 if receipt['kind'] == 'text':
                     result['result'] = receipt['text']

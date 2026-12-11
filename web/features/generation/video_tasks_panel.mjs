@@ -29,7 +29,7 @@ import {getModelCatalog} from '../models/model_catalog.mjs';
 
 const widget=(node,name)=>node.widgets?.find(w=>w.name===name);
 const element=(tag,parent,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;parent?.append(el);return el;};
-const phases={waiting:'排队中',running:'生成中',pausing:'中止中',interrupting:'中止中',interrupted:'已中止',paused:'原任务已停止',complete:'已完成',failed:'失败',needs_input:'待补充',needs_recovery:'执行状态待核实',stopped:'已停止',stale:'输入已变化'};
+const phases={checking:'正在读取任务状态',waiting:'排队中',running:'生成中',pausing:'中止中',interrupting:'中止中',interrupted:'已中止',paused:'原任务已停止',complete:'已完成',failed:'失败',needs_input:'待补充',needs_recovery:'执行状态待核实',stopped:'已停止',stale:'输入已变化'};
 
 export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocumentReady=()=>true,outputNodes}={}){
  const fixedKind=generationNodeKind(node.type);
@@ -195,6 +195,8 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
  const batchMode=()=>Boolean(hasBatchInput||state.source||state.approvedSource||state.table.records.length>1);
  const remainingTasks=()=>state.table.records.filter(row=>!generation?.stateFor(row,state.fieldId)&&!row.values[state.fieldId]?.length);
  const activePhase=report=>['waiting','running','pausing','interrupting'].includes(report?.phase);
+ const controlsFor=row=>{const current=generation?.stateFor(row,state.fieldId);return current?[current,...(current.history||[])]:[];};
+ const canInterrupt=report=>activePhase(report)&&!['interrupting','pausing'].includes(report.phase)&&report.controls?.interrupt!==false;
  const active=row=>{
   const report=generation?.stateFor(row,state.fieldId);
   return activePhase(report)||!!report?.history?.some(activePhase);
@@ -458,15 +460,18 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
   picker.accept=[uploadLimits?.images?.max===0?'':'.png,.jpg,.jpeg,.webp',uploadLimits?.videos?.max===0?'':'.mp4,.webm,.mov'].filter(Boolean).join(',');
   root.dataset.kind=cfg?.kind||'video';typeTabs.setAttribute('aria-busy',String(changingType));for(const [kind,control] of typeButtons){control.disabled=locked||!row;control.setAttribute('aria-pressed',String(cfg?.kind===kind));}
   prompt.inert=locked;
-  const sharedSettings=batchMode(),settingsLocked=locked||['paused','needs_recovery'].includes(generation.stateFor(row,state.fieldId)?.phase);
+  const sharedSettings=batchMode(),settingsLocked=locked||['checking','paused','needs_recovery'].includes(generation.stateFor(row,state.fieldId)?.phase);
   typeTabs.setAttribute('aria-label',sharedSettings?'全部任务生成类型':'生成类型');typeTabs.title=sharedSettings?'修改后同步全部任务；提示词和参考素材分别保留':'';
   for(const control of typeButtons.values())control.disabled=settingsLocked||!row;
   if(cfg)settings.update(cfg,sharedSettings?'全部任务':'当前任务',sharedSettings?'all':'cell');settings.root.hidden=!row;settings.root.inert=settingsLocked;
   const remaining=batchMode()?remainingTasks().length:0;
-  const runLabel=busy?'中止':remaining?`生成剩余 ${remaining} 个任务`:receipt?.needsOriginalFence?'封存原请求':['needs_recovery','stopped'].includes(receipt?.phase)?'核对原任务':receipt?'重新生成':'运行';
+  const blockedStop=busy&&!(batchMode()?state.table.records:[row]).some(item=>controlsFor(item).some(canInterrupt));
+  const frozenRestart=receipt?.state==='cancelled'&&receipt.controls?.restart===true;
+  const runLabel=busy?'中止':frozenRestart?'按原输入重启':remaining?`生成剩余 ${remaining} 个任务`:receipt?.needsOriginalFence?'封存原请求':['needs_recovery','stopped'].includes(receipt?.phase)?'核对原任务':receipt?'重新生成':'运行';
   if(run.title!==runLabel)tableIcon(run,busy?'stop-line':runLabel==='重新生成'?'restart-line':'play-line',runLabel);
   const recoveryBlocked=receipt?.phase==='needs_recovery'&&receipt?.recovery?.available===false;
-  run.disabled=!row||!!node.mode||generation.submitting||changingType||!!inputError&&!busy||recoveryBlocked;
+  run.disabled=!row||!!node.mode||generation.submitting||changingType||blockedStop||receipt?.phase==='checking'||!!inputError&&!busy&&!frozenRestart||recoveryBlocked;
+  if(blockedStop)run.title='当前任务无法再次中止，继续跟踪原任务';
   if(recoveryBlocked)run.title=receipt.recovery.message||generationErrorText(receipt.recovery.reason);
 
   status.textContent=inputError||materialError||notice||(receipt&&(receipt.phase!=='complete'||receipt.error)?(phases[receipt.phase]||receipt.phase)+(receipt.error?' · '+generationErrorText(receipt.error):''):'')+(recoveryBlocked?' · '+(receipt.recovery.message||generationErrorText(receipt.recovery.reason)):'');status.hidden=!status.textContent;
@@ -479,10 +484,11 @@ export function installVideoTasks(node,app,{documentFactory,taskIdentity,isDocum
   if(!row)return;
   const running=(batchMode()?state.table.records:[row]).filter(active).map(item=>generation.stateFor(item,state.fieldId));
   if(running.length){
-   const states=state.table.records.flatMap(item=>{const report=generation.stateFor(item,state.fieldId);return report?[report,...(report.history||[])]:[];}).filter(report=>['waiting','running','pausing','interrupting','paused'].includes(report.phase));
+   const states=(batchMode()?state.table.records:[row]).flatMap(controlsFor).filter(canInterrupt);
    return generation.interrupt(states.sort((a,b)=>Number(b.state==='pending')-Number(a.state==='pending')));
   }
-  if(inputError)return;
+  if(receipt?.state==='cancelled'&&receipt.controls?.restart===true)return generation.restartOriginal(state.fieldId,row.id,receipt);
+  if(receipt?.phase==='checking'||inputError)return;
   if(batchMode()&&remainingTasks().length){binding?.finish();return generation.generate(state.fieldId,null,false,true);}
   if(receipt?.needsOriginalFence)return generation.fenceOriginal(state.fieldId,row.id);
   if(['needs_recovery','stopped'].includes(receipt?.phase)){

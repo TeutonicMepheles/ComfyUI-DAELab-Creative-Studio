@@ -185,11 +185,9 @@ class ResourceAdmission:
                 self._active[permit.resource].pop(permit.request_id)
             self._drain(permit.resource)
 
-    def release(self, request_id):
-        """Called only after the owning service has observed a durable terminal fact."""
+    def cancel_waiters(self, request_id):
+        """Wake queued dispatch only; a running preflight must unwind its own lease."""
         with self._mutex:
-            if not self._loaded:
-                self._released_while_loading.add(request_id)
             for queue in self._queues.values():
                 for waiter in list(queue):
                     if waiter['request_id'] != request_id:
@@ -205,6 +203,13 @@ class ResourceAdmission:
                             waiter['loop'].call_soon_threadsafe(reject)
                         except RuntimeError:
                             pass
+
+    def release(self, request_id):
+        """Called only after the owning service has observed a durable terminal fact."""
+        with self._mutex:
+            if not self._loaded:
+                self._released_while_loading.add(request_id)
+            self.cancel_waiters(request_id)
             for active in self._active.values():
                 permit = active.get(request_id)
                 if permit is not None:

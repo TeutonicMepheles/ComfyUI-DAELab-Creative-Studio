@@ -151,7 +151,7 @@ ${generationTaskStyle}.dae-ui .generation-form{display:flex;flex-direction:colum
   }
  }
  function closeSettings(){settingsMenu?.close();}
- const protectedSettings=row=>['waiting','running','pausing','paused','needs_recovery'].includes(row?.phase);
+ const protectedSettings=row=>['checking','waiting','running','pausing','paused','needs_recovery'].includes(row?.phase);
  function assertSettingsEditable(fieldId,recordId){
   if(!canGenerate()||tasks.submitting||protectedSettings(tasks.stateFor(getTable().records.find(row=>row.id===recordId),fieldId)))throw new Error('当前任务执行或待恢复中，请切换到可编辑任务');
  }
@@ -438,7 +438,7 @@ ${generationTaskStyle}.dae-ui .generation-form{display:flex;flex-direction:colum
  const observer=new MutationObserver(decorate);if(observe)observer.observe(editor.root,{childList:true,subtree:true});
  const promptInput=refreshSettingBars;editor.root.addEventListener('input',promptInput);
  decorate();
- return {reviewResult:tasks.reviewResult,stateFor:tasks.stateFor,projectedTable:tasks.projectedTable,tasks:tasks.tasks,generate:tasks.generate,generateBatch:tasks.generateBatch,pause:tasks.pause,interrupt:tasks.interrupt,resume:tasks.resume,chooseSetting,setKind,close(){closeFrames();closeSettings();closePromptSources();},refresh(){syncFrameTags();refreshFrameTokens();refreshSettingBars();},get submitting(){return tasks.submitting;},open,renderFrame,syncPromptChanges(table,before){
+ return {fenceOriginal:tasks.fenceOriginal,restartOriginal:tasks.restartOriginal,reviewResult:tasks.reviewResult,stateFor:tasks.stateFor,projectedTable:tasks.projectedTable,tasks:tasks.tasks,generate:tasks.generate,generateBatch:tasks.generateBatch,pause:tasks.pause,interrupt:tasks.interrupt,resume:tasks.resume,chooseSetting,setKind,close(){closeFrames();closeSettings();closePromptSources();},refresh(){syncFrameTags();refreshFrameTokens();refreshSettingBars();},get submitting(){return tasks.submitting;},open,renderFrame,syncPromptChanges(table,before){
   if(noGenerationWork(table))return;
   for(const field of configOwners(table)){
    syncGenerationPromptSource(table,before,field.generation);const panel=configPanels.get(field.id);

@@ -235,4 +235,5 @@ class SeedanceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stored['execution_kind'], 'remote')
             self.assertNotIn('synthetic-token', json.dumps(stored))
             await service.cancel('cloud-original')
+            await service.wait_idle()
             self.assertEqual(self.native.pending, [])
