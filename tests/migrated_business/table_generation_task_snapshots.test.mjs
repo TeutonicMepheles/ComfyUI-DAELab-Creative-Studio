@@ -124,7 +124,8 @@ test('host reload first projects an unverified reference, then reads its old sto
  const report={requestId:ref.requestId,source,inputFingerprint:ref.inputDigest,version:9,state:'cancelled',phase:'interrupted',controlIntent:'interrupt'};
  const calls=[];t.after(bindBusinessService('generation',{request:async action=>{calls.push(action);return {ok:true,json:async()=>({jobs:[report],nextOffset:null})};}}));
  const reopened=owner(t,table,{identity});
- assert.equal(reopened.tasks.tasks()[0].state,'recovery');
+ assert.equal(reopened.tasks.stateFor(table.records[0],'image').phase,'checking');
+ assert.deepEqual(reopened.tasks.tasks(),[]);
  t.mock.timers.tick(3000);await new Promise(setImmediate);
  const stopped=reopened.tasks.tasks()[0];assert.equal(stopped.state,'cancelled');assert.equal(stopped.finishedAt,undefined);assert.deepEqual(visibleTasks([stopped],15000),[]);
  assert.equal(reopened.state.edits,0);assert.ok(calls.every(action=>action==='status'));

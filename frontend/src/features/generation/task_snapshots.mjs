@@ -8,7 +8,7 @@ const stages={local_queued:'本机排队',local_generating:'本机生成',prepar
 export function generationTaskSnapshots(table,live=new Map(),localRequests=new Map()){
  const groups=new Map();
  for(const field of table.fields.filter(f=>f.presentation==='generation')){
-  for(const row of table.records){const receipt=row.meta?.generationColumns?.[field.id];if(!receipt?.requestId)continue;
+  for(const row of table.records){const receipt=row.meta?.generationColumns?.[field.id];if(!receipt?.requestId||receipt.phase==='checking')continue;
    const report=live.get(receipt.requestId),config=report?.input?.config||receipt.input?.config||row.meta?.generationSettings?.[field.generation?.promptFieldId]?.[field.id]||field.generation;
    const kind=config?.kind==='video'?'video':'image',list=groups.get(kind)||[];list.push({...receipt,...report,phase:receipt.phase==='stale'?'stale':report?.phase||receipt.phase,observed:Boolean(report),unverified:!report&&active.has(receipt.phase)});groups.set(kind,list);}
  }

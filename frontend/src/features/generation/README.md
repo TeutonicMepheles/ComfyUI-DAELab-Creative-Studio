@@ -96,3 +96,5 @@ Deselected submitted rows remain in task progress but never enter the next
 submission scope. Reloaded unverified terminal states are labelled as saved records.
 
 独立生成节点的素材栏首位始终保留“＋”上传入口，上传后不移动原入口的位置，空态和已有素材使用同一个控件；首次上传后可继续追加，删除素材或保存重开不移除该入口。上传中和任务锁定时沿用原禁用规则。
+
+重开工作流时，已保存请求先显示“正在读取任务状态”。只有账本核实的失败或待恢复任务显示异常。首次读取和显式生成预检完整发现本表任务，此后每分钟重新发现；期间只轮询未结束的请求。取消和重启使用服务返回的动作能力。已取消的本地任务允许按原输入重启时创建新的请求引用，原请求保留。

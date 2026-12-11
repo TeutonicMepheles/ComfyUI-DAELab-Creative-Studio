@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "b1f314b9a2858222e36b00cb0f11a6dc92da176df4490f23860327e45c1bf2dd",
+  "sourceFingerprint": "6698e7987ae09fcb135b22f8259ebe03e32f50d869001a8fb1ae962924ae891e",
   "files": [
     {
       "path": "AGENTS.md",
@@ -520,7 +520,7 @@
     },
     {
       "path": "features/generation/README.md",
-      "sha256": "c9547c019e16e671f2e7f0a1a7a857b483ddbacc7bb02a9164d966b0caffda8c"
+      "sha256": "384d94f9a8315446c89fd3566a37c34c9584911e029f5b01219654167f01bf59"
     },
     {
       "path": "features/generation/control_labels.js",
@@ -568,15 +568,15 @@
     },
     {
       "path": "features/generation/table_generation_panel.mjs",
-      "sha256": "d95705cb5f4a753fbb1e674762d9bbdae1a76f097dd4d9882176960e8e1a50e4"
+      "sha256": "509ac2cc2397f45b5f06ade1df3733575e33b15cd758b4ccc9012e50c0a673f5"
     },
     {
       "path": "features/generation/table_generation_tasks.mjs",
-      "sha256": "c020f42d4a19700611e2a0053c1649bbb9d921bab0fd496a3cfae1fde5a847af"
+      "sha256": "9756af59d19ce3289a24eb8049d5778379b619b747ea7a4983853763754c1d90"
     },
     {
       "path": "features/generation/task_snapshots.mjs",
-      "sha256": "73b960b3dd5642c309fba814cf4a5eb5bcf8a3ad1d867a1e47dcf4864af15b5d"
+      "sha256": "c02283699d76509527cf80bdd7cbefd39aa79f815d984da1c1fca62e8bbbb8a8"
     },
     {
       "path": "features/generation/video_task_linked_prompt.mjs",
@@ -600,7 +600,7 @@
     },
     {
       "path": "features/generation/video_tasks_panel.mjs",
-      "sha256": "a505078eb4e7558629489dfe7a36fa1de742b40913ec4dd740741ff2a540c252"
+      "sha256": "756b876c98712147c2a59a92b959e331165b8dca96c6631a823262d5b00f4a8f"
     },
     {
       "path": "features/groups/AGENTS.md",
@@ -1228,7 +1228,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "f4bd350ee4eb355476f210c57fa0c7e4328c9e3c35d17f871ab7fcc227e9c28d"
+      "sha256": "b3ce1a672cc8e7d4da3ba1968f480b5cd17b9e8a44eb9b24c89c8a84f16eee9b"
     },
     {
       "path": "integrations/comfyui/media_exports.js",
