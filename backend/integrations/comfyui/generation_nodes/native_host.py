@@ -71,7 +71,7 @@ class ComfyNativeQueue:
                 raise SubmissionRejected('Native history belongs to another task; ownership was not inferred.')
             status = history.get('status', {})
             events = {event for event, _detail in status.get('messages', [])}
-            interrupted_error = any(event == 'execution_error' and isinstance(detail, dict) and str(detail.get('exception_type', '')).split('.')[-1] == 'ProcessingInterrupted' for event, detail in status.get('messages', []))
+            interrupted_error = any(event == 'execution_error' and isinstance(detail, dict) and str(detail.get('exception_type', '')).split('.')[-1] in {'ProcessingInterrupted', 'InterruptProcessingException'} for event, detail in status.get('messages', []))
             if 'execution_interrupted' in events or interrupted_error:
                 return Observation('cancelled', task_id)
             if status.get('status_str') == 'error':
@@ -129,7 +129,7 @@ def owned_native_interrupt(queue, interrupt):
     """Explicit adapter for the pinned host's mutex/currently_running contract.
 
     The mutex prevents task_done/get from switching ownership between the check
-    and interrupt flag. Multiple concurrent native runners are refused. A later
+    and interrupt. Hosts without a per-prompt hook require a single runner. A later
     history execution_interrupted event is still required to confirm cancellation.
     """
     def request(task_id, owner):
@@ -140,7 +140,13 @@ def owned_native_interrupt(queue, interrupt):
             running = getattr(queue, 'currently_running', None)
             if not isinstance(running, dict):
                 raise ProviderUnavailable('Host native running-task contract changed.')
-            if len(running) != 1 or not ComfyNativeQueue._owned(next(iter(running.values())), task_id, owner):
+            if not any(ComfyNativeQueue._owned(item, task_id, owner) for item in running.values()):
+                return False
+            scoped = getattr(queue, 'interrupt_prompt', None)
+            if callable(scoped):
+                scoped(task_id)
+                return True
+            if len(running) != 1:
                 return False
             interrupt(True)
             return True

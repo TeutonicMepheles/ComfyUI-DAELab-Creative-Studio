@@ -224,6 +224,12 @@ class OwnedInterruptTests(unittest.TestCase):
         self.assertFalse(request('native','foreign'));self.assertEqual(calls,[])
         queue.currently_running[2]=item('other','foreign')
         self.assertFalse(request('native','request'));self.assertEqual(calls,[])
+        scoped = []
+        queue.interrupt_prompt = scoped.append
+        self.assertTrue(request('native','request'))
+        self.assertEqual((scoped,calls),(['native'],[]))
+        self.assertFalse(request('native','foreign'))
+        del queue.interrupt_prompt
         del queue.currently_running[2]
         self.assertTrue(request('native','request'));self.assertEqual(calls,[True])
         queue.currently_running={1:item('new','foreign')}

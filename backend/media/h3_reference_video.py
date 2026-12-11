@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 
 from ..contracts.errors import InvalidInput
+from .local_container import open_local_container, container_format
 
 
 def inspect_h3_clip(source_path):
@@ -12,7 +13,7 @@ def inspect_h3_clip(source_path):
     import av
 
     try:
-        with av.open(str(source_path)) as source:
+        with open_local_container(source_path, legacy_video=True) as source:
             stream = source.streams.video[0]
             has_audio = bool(source.streams.audio)
             # Packet timestamps distinguish variable-rate clips from true 24 fps.
@@ -31,7 +32,7 @@ def inspect_h3_clip(source_path):
     return duration, has_audio, is_24fps
 
 
-def convert_h3_clip(source_path):
+def convert_h3_clip_to(source_path, output_path):
     executable = shutil.which('ffmpeg')
     if not executable:
         try:
@@ -39,13 +40,21 @@ def convert_h3_clip(source_path):
             executable = imageio_ffmpeg.get_ffmpeg_exe()
         except (ImportError, RuntimeError) as error:
             raise InvalidInput('转换 H3 参考视频帧率需要 FFmpeg。') from error
-    # Seekable input also handles MP4 files whose metadata follows the frames.
+    # Pin the local demuxer; MOV sidecar and absolute data references stay disabled.
+    fmt = container_format(source_path, legacy_video=True)
+    args = [executable, '-nostdin', '-v', 'error', '-f', fmt, '-protocol_whitelist', 'file']
+    if fmt == 'mov':
+        args += ['-enable_drefs', '0', '-use_absolute_path', '0']
+    args += ['-i', str(source_path), '-map', '0:v:0', '-map', '0:a:0?', '-vf', 'fps=24',
+             '-c:v', 'libx264', '-qp', '0', '-c:a', 'alac', '-y', str(output_path)]
+    try:
+        subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180, check=True)
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+        raise InvalidInput('无法在限定时间内将 H3 参考视频转换为 24 fps。') from error
+
+
+def convert_h3_clip(source_path):
     with tempfile.TemporaryDirectory(prefix='cs-h3-fps-') as directory:
         output = Path(directory) / 'ref.mp4'
-        result = subprocess.run([executable, '-nostdin', '-v', 'error', '-i', str(source_path),
-                                 '-map', '0:v:0', '-map', '0:a:0?', '-vf', 'fps=24', '-c:v',
-                                 'libx264', '-qp', '0', '-c:a', 'alac', str(output)],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        if result.returncode:
-            raise InvalidInput('无法将 H3 参考视频转换为 24 fps。')
+        convert_h3_clip_to(source_path, output)
         return output.read_bytes()

@@ -170,7 +170,7 @@ class ExportService:
             # it; preflight must not cancel or replace its durable facts.
             raise SubmissionUncertain('Native validation rejected this attempt; inspect or explicitly cancel the original prepared identity.') from None
         try:
-            job = await complete_blocking(self.jobs.begin_submission, request_id, expected_version=job['version'])
+            job = await complete_blocking(self.jobs.begin_submission, request_id, expected_version=job['version'], owner_session=self.owner_session)
         except (Conflict, InvalidTransition):
             return await complete_blocking(self._owned, request_id)
         try:

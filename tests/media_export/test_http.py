@@ -38,7 +38,7 @@ class ExportHTTPTests(unittest.TestCase):
         Image.new('RGB', (16, 16)).save(root / 'input/image.png')
         self.core = CoreServices(root / 'user', root / 'input', root / 'output')
         self.queue = Queue()
-        self.service = ExportService(self.core.jobs, self.core.assets, native_queue=self.queue)
+        self.service = ExportService(self.core.jobs, self.core.assets, native_queue=self.queue, owner_session="test-host-1")
         self.api = ExportAPI(self.service)
         self.body = {'requestId': 'export', 'edit_data': {'version': 1, 'clips': [
             {'source': {'asset': {'filename': 'image.png'}}, 'duration': .25}]}}
@@ -62,6 +62,7 @@ class ExportHTTPTests(unittest.TestCase):
             status, submitted = self.call('submit', Request(self.body))
             self.assertEqual(status, 202)
             self.assertEqual(submitted['state'], 'submitted')
+            self.assertEqual(self.core.jobs.current_attempt_owner_session('export'), 'test-host-1')
             self.assertEqual(self.call('get', Request())[1]['requestId'], 'export')
             status, cancelled = self.call('cancel', Request({'expectedVersion': submitted['version']}))
             self.assertEqual((status, cancelled['state']), (200, 'cancelled'))

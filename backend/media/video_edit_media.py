@@ -11,6 +11,8 @@ import av
 import numpy as np
 from PIL import Image, ImageOps
 
+from .local_container import open_local_container
+
 
 
 def resolve_media(asset, *, roots):
@@ -59,7 +61,7 @@ def media_info(asset, *, roots):
             image = ImageOps.exif_transpose(image)
             width, height = image.size
         return {**ref, 'width': width, 'height': height, 'duration': 3.0, 'fps': 24.0, 'has_audio': False}
-    with av.open(str(path)) as inp:
+    with open_local_container(path, legacy_video=True) as inp:
         if not inp.streams.video:
             raise ValueError('素材没有视频画面')
         video = inp.streams.video[0]
@@ -152,7 +154,7 @@ def fit_frame(frame, width, height, fit):
 
 
 def video_frames(path, start, count, fps, check):
-    with av.open(str(path)) as inp:
+    with open_local_container(path, legacy_video=True) as inp:
         stream = inp.streams.video[0]
         origin = float((stream.start_time or 0) * stream.time_base)
         inp.seek(int((start + origin) / stream.time_base), stream=stream, backward=True)
@@ -177,7 +179,7 @@ def video_frames(path, start, count, fps, check):
 def audio_chunks(path, start, duration, check, rate=48000):
     total = round(duration * rate)
     position = 0
-    with av.open(str(path)) as inp:
+    with open_local_container(path, legacy_video=True) as inp:
         stream = inp.streams.audio[0]
         video = inp.streams.video[0]
         origin = float((video.start_time or 0) * video.time_base)

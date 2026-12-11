@@ -1,6 +1,8 @@
 """Decode local result media before publishing success; optional imports are lazy."""
 from pathlib import Path
 
+from .local_container import open_local_container
+
 from ..contracts.errors import ContractError, InvalidInput
 
 
@@ -55,8 +57,7 @@ def decode_media(file: Path, kind: str) -> dict:
         # Force the expected local container, preventing playlists disguised as
         # .mp4/.webm from resolving remote media. A supplied file object provides
         # the only IO; secondary network/file protocols are not whitelisted.
-        with file.open("rb") as source, av.open(source, mode="r", format=format_name,
-                                                options={"protocol_whitelist": "pipe"}) as container:
+        with open_local_container(file) as container:
             streams = [s for s in container.streams if s.type in {"video", "audio"}]
             required = [s for s in streams if s.type == kind]
             if not required:
