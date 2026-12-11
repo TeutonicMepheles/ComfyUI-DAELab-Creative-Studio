@@ -68,6 +68,22 @@ class ExportHTTPTests(unittest.TestCase):
             self.assertEqual((status, cancelled['state']), (200, 'cancelled'))
         self.assertEqual(len(self.queue.calls), 1)
 
+    def test_second_host_leaves_live_export_and_reconciles_after_owner_exits(self):
+        from backend.jobs.host_lock import create_host_session, reconcile_owned_restart
+        locks = Path(self.temp.name) / 'leases'
+        owner, lease = create_host_session(locks)
+        self.addCleanup(lease.release)
+        self.service.owner_session = owner
+        self.assertEqual(self.call('submit', Request(self.body))[0], 202)
+        live = reconcile_owned_restart(self.core.jobs, locks, current_session='second-host')
+        self.assertEqual(live['liveSessions'], [owner])
+        self.assertEqual(self.core.jobs.get('export')['state'], 'submitted')
+        lease.release()
+        closed = reconcile_owned_restart(self.core.jobs, locks, current_session='second-host')
+        self.assertEqual(closed['reconciled'], ['export'])
+        self.assertEqual(self.core.jobs.get('export')['state'], 'needs_recovery')
+        self.assertEqual(len(self.queue.calls), 1)
+
     def test_slow_prepare_does_not_block_event_loop_and_submit_does_not_render(self):
         started, released = threading.Event(), threading.Event()
         original = self.service.prepare
