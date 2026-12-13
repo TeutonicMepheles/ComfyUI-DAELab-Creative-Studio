@@ -1,3 +1,4 @@
+import {createOptimizationComposer} from '../../frontend/src/features/prompt/prompt_optimization_composer.mjs';
 import {Element,installDom} from './prompt_optimization_dom.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -457,4 +458,50 @@ test('missing saved batch stays on the original identity instead of substituting
  const recover=s.api.recover,query=s.api.query;s.api.recover=async p=>{if(p.batchId==='missing')throw Error('找不到优化任务');return recover(p);};
  s.api.query=async p=>p.target?{batches:[{batchId:'different',scope:'cell',fieldId:'other',recordId:'r',updatedAt:10},{batchId:id,scope:'cell',fieldId:'p',recordId:'r',updatedAt:1}]}:query(p);
  await c.recover('missing');assert.equal(c.getState().batchId,'missing');assert.match(c.getState().error,/暂未查到原批次/);assert.equal(c.getState().permissions.canEstimate,false);await c.estimate();await c.submit();assert.equal(s.count('submit'),1);assert.equal(s.count('advance'),0);
+});
+
+for(const scope of ['cell','column'])test(scope+' rewrites preview only, then apply once through the controller',async t=>{
+ const doc=installDom(t);t.after(()=>doc.restore());
+ const {controller:c,service,table,history}=harness(t,{scope,recordId:scope==='cell'?'r':null});
+ const before=clone(table),count=scope==='cell'?1:2;
+ service.hooks.advance=async(batch,row)=>{
+  row.status='succeeded';
+  row.suggestion={status:'valid',text:row.snapshot.target.recordId==='r'?'白猫。\n保留换行':'女孩合上书后站起。'};
+ };
+ const mount=()=>createOptimizationComposer({controller:c,container:new Element('div'),fieldName:'提示词'});
+ let view=mount();t.after(()=>view.destroy());
+ const find=(node,match)=>match(node)?node:node.children.map(child=>find(child,match)).find(Boolean);
+ const control=label=>find(view.root,node=>node['aria-label']===label);
+ const toggle=()=>find(view.root,node=>node.classList.contains('opt-switch'));
+ const click=element=>element.onclick({stopPropagation(){},preventDefault(){}});
+ await flush();c.setRequirements('简化句子');await c.estimate();await c.submit();
+ for(let i=0;i<count;i++){t.mock.timers.tick(1200);await flush();}
+ const expected=scope==='cell'?'白猫。\n保留换行':'第 1 行\n白猫。\n保留换行\n\n第 2 行\n女孩合上书后站起。';
+ assert.equal(control('改写结果').value,expected);
+ assert.equal(control('改写结果').readOnly,true);
+ assert.equal(control('改写要求').hidden,true);
+ assert.deepEqual(table,before);assert.equal(history.length,0);
+ await click(toggle());assert.equal(control('改写要求').value,'简化句子');
+ assert.equal(control('应用结果').disabled,true);
+ await click(toggle());assert.equal(control('改写结果').hidden,false);
+ view.destroy();view=mount();
+ assert.deepEqual(table,before);assert.equal(control('改写结果').value,expected);
+ if(scope==='column'){
+  table.records[1].values.p='手动改写';c.observe();
+  assert.match(control('改写结果').value,/第 2 行 · 已过期/);
+ }
+ await click(control('应用结果'));t.mock.timers.tick(0);await flush();
+ assert.equal(history.length,1);assert.equal(table.records[0].values.p,'白猫。\n保留换行');
+ assert.equal(table.records[1].values.p,scope==='column'?'手动改写':before.records[1].values.p);
+ assert.equal(control('应用结果').disabled,true);
+ Object.assign(table,clone(history[0]));c.observe();
+ assert.equal(table.records[0].values.p,before.records[0].values.p);
+ assert.equal(control('应用结果').disabled,true);assert.equal(service.count('advance'),count);
+ if(scope==='cell'){
+  await click(toggle());c.setRequirements('重新改写');
+  service.hooks.advance=async(batch,row)=>{row.status='succeeded';row.suggestion={status:'valid',text:'第二次建议'};};
+  await click(control('重新生成'));t.mock.timers.tick(1200);await flush();
+  assert.equal(control('改写结果').hidden,false);assert.equal(control('改写结果').value,'第二次建议');
+  assert.deepEqual(table,before);assert.equal(history.length,1);
+ }
 });

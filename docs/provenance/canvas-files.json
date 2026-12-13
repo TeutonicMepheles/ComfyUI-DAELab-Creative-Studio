@@ -88,8 +88,9 @@
       "source": "web/creative_canvas_view.mjs",
       "destination": "frontend/src/canvas/creative_canvas_view.mjs",
       "sourceSha256": "6fcbe66fa2842ba0302f32efd2537cd5bca443b8f662a78203cc1529d25c3aa8",
-      "destinationSha256": "d0ec43949af253aeba327677a9c0abd6691892c27dfb8a25bea4e829dec627a4",
+      "destinationSha256": "1b154aa855f56e50182b568d2ff9e463a1e22b4f5b607129d913c7635fa1758d",
       "changes": [
+        "2026-12-13: Limit drag and viewport updates to changed geometry and group layout.",
         "2026-11-12: Hide unconnected upload ports until a media asset is present.",
         "2026-11-10: Prevent native text selection when a node drag begins, including the first drag on a generation card.",
         "2026-11-03: Preserve Comfy enqueue acknowledgements, show visual image settings and numeric credits, and materialize single cells and selected local files as independent nodes.",
@@ -441,8 +442,9 @@
       "source": "web/material_groups.mjs",
       "destination": "frontend/src/features/groups/material_groups.mjs",
       "sourceSha256": "91c47c4439efda72218a2749e00030e570bf1731a3eb100282347aecc463e144",
-      "destinationSha256": "afbe5f7a05c846ae5d2e4e15f1e1e113f73c056f8e53462676cc2aa02f4b8fd3",
+      "destinationSha256": "c89c891b24f92528419dcdd6a7699d82a10d93bece5c62d6d799a6d02dea42c4",
       "changes": [
+        "2026-12-13: Limit drag and viewport updates to changed geometry and group layout.",
         "2026-11-03: Unify selection rings and mixed-node drag ownership; preserve interactive controls, cancellation and native undo, and cover the complete selection hull.",
         "relocate into owner layer; rewrite relative module/style/resource paths",
         "inject existing host history port at integration assembly boundary",

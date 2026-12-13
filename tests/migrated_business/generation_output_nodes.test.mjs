@@ -5,13 +5,14 @@ function fixture(){
  let id=0,edits=0;const graph={_nodes:[],links:{},extra:{},add(n){n.id=++id;n.graph=this;this._nodes.push(n);},remove(n){this._nodes=this._nodes.filter(x=>x!==n);},getNodeById(id){return this._nodes.find(n=>n.id===id);}};
  const create=type=>({type,properties:{},pos:[0,0],widgets:type==='DAELAB.MediaUpload'?[{name:'asset_data',value:'{}'}]:[],inputs:[{name:'source_report',link:null}],outputs:[],__mediaUpload:{reload(){},render(){}}});
  const node=create('generation');graph.add(node);node.outputs=[{name:'task_report',links:[]}];node.connect=(out,target,input)=>{const key=target.id;node.outputs[out].links.push(key);graph.links[key]={origin_id:node.id,target_id:target.id,origin_slot:out};target.inputs[input].link=key;return graph.links[key];};
- const app={graph};const controller=createGenerationOutputs(node,app,{amend(fn){edits++;return fn();}},create,()=>true);
+ const app={graph};const install=()=>createGenerationOutputs(node,app,{amend(fn){edits++;return fn();}},create,()=>true);const controller=install();
  const job=(requestId,row='row-a')=>({requestId,source:{nodeId:String(node.id),documentId:'doc',recordId:row,inputDigest:'a'.repeat(64)},input:{recordId:row,config:{kind:'image'}}});
  const options={batch:false,rows:[{id:'row-a',name:'第一个任务'},{id:'row-b',name:'第二个任务'}]};
  const report=(job,phase='running')=>({requestId:job.requestId,source:job.source,phase,state:phase==='complete'?'succeeded':'running',version:1,inputFingerprint:'b'.repeat(64),...(phase==='complete'?{result:{url:'/view?filename=result.png&type=output',kind:'image',asset_id:'asset',reference_id:'ref'},receipt:{kind:'assets',items:[{asset_id:'asset',reference_id:'ref'}]}}:{})});
  const outputs=()=>graph._nodes.filter(n=>n.type==='DAELAB.MediaUpload');
  const drop=(batch=false)=>{const existing=!batch&&controller.activeOutput();if(existing)return existing;const target=create(batch?'DAELAB.MaterialGroup':'DAELAB.MediaUpload');graph.add(target);controller.bindWaiting(target);return target;};
- return {graph,node,app,controller,drop,job,options,report,outputs,edits:()=>edits};
+ const groups=()=>graph._nodes.filter(n=>n.type==='DAELAB.MaterialGroup');
+ return {graph,node,app,controller,drop,job,options,report,outputs,groups,install,edits:()=>edits};
 }
 test('prepare links one persistent target and updates it in place, idempotently',()=>{
  const f=fixture(),job=f.job('one');f.controller.prepare([job],f.options);const target=f.outputs()[0],id=target.id;
@@ -26,8 +27,19 @@ test('batch outputs share a material group and sort by phase then task order',()
  assert.equal(Object.keys(f.graph.links).length,1);assert.equal(f.graph.links[group.inputs[0].link].target_id,group.id);
  assert.ok([one,two].every(n=>n.inputs[0].link===null&&n.properties.generationOutput.groupId===group.id));
  f.controller.update([f.report(a,'complete'),f.report(b)]);assert.deepEqual(group.properties.members,[two.id,one.id]);
- f.controller.prepare([f.job('retry')],{...f.options,batch:true});assert.equal(f.graph._nodes.filter(n=>n.type==='DAELAB.MaterialGroup').length,1);assert.equal(f.outputs().length,3);
- assert.equal(Object.keys(f.graph.links).length,1);
+ const cards=f.graph.extra.daelabCreativeCanvasV1.cards;
+ cards[group.id].width=1200;
+ const retry=f.job('retry');
+ f.controller.prepare([retry],{...f.options,batch:true});
+ assert.equal(f.groups().length,2);assert.equal(f.outputs().length,3);
+ assert.equal(Object.keys(f.graph.links).length,2);
+ assert.deepEqual(group.properties.members,[two.id,one.id]);
+ const second=f.groups()[1];
+ assert.deepEqual(second.properties.members,[f.outputs()[2].id]);
+ assert.ok(cards[second.id].x>cards[group.id].x+cards[group.id].width);
+ f.controller.update([f.report(retry,'complete')]);
+ assert.deepEqual(group.properties.members,[two.id,one.id]);
+ assert.equal(JSON.parse(one.widgets[0].value).provenance.requestId,'a');
 });
 
 test('group disconnection or membership removal stops writes without reviving the group',()=>{
@@ -92,17 +104,38 @@ test('new batch groups receive subsequent submissions while running and queued j
  const newest=f.drop(true);f.controller.prepare([f.job('d')],options);
  assert.equal(newest.properties.members.length,1);assert.deepEqual(next.properties.members,[third.id]);
 });
-test('the saved user-selected group receives every later submission, regardless of link ordering or single-row mode',()=>{
- const f=fixture(),first=f.drop(true),chosen=f.drop(true),chosenId=chosen.id;
- assert.equal(f.node.properties.generationOutputGroupId,chosenId);
- // A native graph may renumber links when it is restored.
- const slot=first.inputs[0];f.graph.links[100]=f.graph.links[slot.link];delete f.graph.links[slot.link];slot.link=100;
- for(const [batch,keys] of [[true,['a','b']],[false,['c']],[true,['d']]]){
-  f.controller.prepare(keys.map(key=>f.job(key)),{...f.options,batch});
-  assert.ok(f.outputs().every(n=>n.properties.generationOutput.groupId===chosenId));
-  assert.equal(f.graph._nodes.filter(n=>n.type==='DAELAB.MaterialGroup').length,2);
- }
- assert.equal(first.properties.members.length,0);assert.equal(chosen.properties.members.length,4);
+test('saved destination is consumed once even when links are renumbered',()=>{
+ const f=fixture(),first=f.drop(true),chosen=f.drop(true);
+ assert.equal(f.node.properties.generationOutputGroupId,chosen.id);
+ const slot=first.inputs[0];f.graph.links[100]=f.graph.links[slot.link];delete f.graph.links[slot.link];
+ f.node.outputs[0].links[f.node.outputs[0].links.indexOf(slot.link)]=100;slot.link=100;
+ f.controller.prepare([f.job('a'),f.job('b')],{...f.options,batch:true});
+ const [a,b]=f.outputs();assert.deepEqual(chosen.properties.members,[a.id,b.id]);
+ f.controller.prepare([f.job('c')],f.options);
+ assert.equal(f.outputs()[2].properties.generationOutput.groupId,undefined);
+ f.controller.prepare([f.job('d')],{...f.options,batch:true});
+ assert.deepEqual(first.properties.members,[f.outputs()[3].id]);
+ assert.deepEqual(chosen.properties.members,[a.id,b.id]);
+});
+test('duplicate prepares and restored outputs stay in their original batch',()=>{
+ const f=fixture(),a=f.job('a'),b=f.job('b'),options={...f.options,batch:true};
+ f.controller.prepare([a,a,b],options);
+ const [one,two]=f.outputs();assert.equal(f.outputs().length,2);
+ f.controller.dispose();
+ for(const item of f.graph._nodes)item.properties=JSON.parse(JSON.stringify(item.properties));
+ const restored=f.install(),edits=f.edits();
+ restored.prepare([a,b],options);assert.equal(f.edits(),edits);
+ restored.prepare([a,b,f.job('c')],options);
+ assert.equal(f.groups().length,2);assert.equal(f.outputs().length,3);
+ restored.update([f.report(a,'complete'),f.report(b,'complete')]);
+ assert.deepEqual(f.groups()[0].properties.members,[one.id,two.id]);
+ assert.equal(JSON.parse(two.widgets[0].value).provenance.requestId,'b');
+ assert.equal(f.outputs()[2].widgets[0].value,'{}');
+});
+test('multiple attempts of a single row form a new group per submission',()=>{
+ const f=fixture();
+ for(const run of ['first','second'])f.controller.prepare([f.job(run+'-1'),f.job(run+'-2')],f.options);
+ assert.deepEqual(f.groups().map(g=>g.properties.members),[f.outputs().slice(0,2).map(n=>n.id),f.outputs().slice(2).map(n=>n.id)]);
 });
 test('a previously saved empty group is adopted even if an automatic group was connected later',()=>{
  const f=fixture(),waiting=f.drop(true),auto=f.drop(true),options={...f.options,batch:true};
@@ -110,8 +143,8 @@ test('a previously saved empty group is adopted even if an automatic group was c
  f.controller.prepare([f.job('a'),f.job('b')],options);
  f.controller.prepare([f.job('c')],options);
  assert.equal(f.node.properties.generationOutputGroupId,waiting.id);
- assert.equal(waiting.properties.members.length,3);assert.equal(auto.properties.members.length,1);
- assert.equal(f.graph._nodes.filter(n=>n.type==='DAELAB.MaterialGroup').length,2);
+ assert.equal(waiting.properties.members.length,2);assert.equal(auto.properties.members.length,1);
+ assert.equal(f.groups().length,3);
 });
 test('a new batch group takes priority over old single waiting nodes and skips disconnected or locked groups',()=>{
  const f=fixture(),waiting=f.drop(),g=f.drop(true),next=f.drop(true),last=f.drop(true);
@@ -127,10 +160,12 @@ test('surplus waiting nodes only receive later requests',()=>{
  f.controller.update([f.report(job,'complete')]);assert.equal(next.widgets[0].value,'{}');
  f.controller.prepare([f.job('b')],f.options);assert.equal(next.properties.generationOutput.requestId,'b');
 });
-test('waiting outputs follow batch submission order and skip disconnected targets',()=>{
+test('direct waiting nodes cannot split a batch and stay available for single submissions',()=>{
  const f=fixture(),detached=f.drop(),first=f.drop();detached.inputs[0].link=null;
  f.controller.prepare([f.job('a'),f.job('b','row-b')],{...f.options,batch:true});
- assert.equal(detached.properties.generationOutput.requestId,undefined);assert.equal(first.properties.generationOutput.requestId,'a');
- const next=f.outputs().find(n=>n.properties.generationOutput.requestId==='b');
- assert.ok(next.properties.generationOutput.groupId);
+ assert.equal(first.properties.generationOutput.requestId,undefined);
+ assert.deepEqual(f.groups()[0].properties.members,f.outputs().slice(2).map(n=>n.id));
+ f.controller.prepare([f.job('c')],f.options);
+ assert.equal(detached.properties.generationOutput.requestId,undefined);
+ assert.equal(first.properties.generationOutput.requestId,'c');
 });

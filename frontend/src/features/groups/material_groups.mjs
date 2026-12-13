@@ -154,18 +154,43 @@ export function installMaterialGroups(host,view){
         for(const [index,c] of uploads.entries()){
             const bar=c.querySelector('.dae-upload-toolbar');if(!bar)continue;
             const upload=c.querySelector('.dae-upload');decorated.set(upload,bar);
-            c.dataset.reviewCompactActions=String(widths[index]<160);
-            const visibleActions=[...bar.querySelectorAll('button,a')].filter(action=>!action.hidden);
-            c.style.setProperty('--gr-actions-width',(visibleActions.length*40+12)+'px');
-            [...bar.querySelectorAll('button,a')].forEach((action,index)=>{action.classList.add('gr-media-action');if(action.dataset.assetFavorite)return;const label=index===0?(action.textContent.includes('上传')?'上传图片 / 视频':action.textContent||action.getAttribute('aria-label')||'替换素材'):index===1?'下载':'全屏';action.setAttribute('aria-label',label);action.title=label;if(!action.querySelector('.dae-creative-icon'))action.replaceChildren(icon(['arrow-left-right-line','download-line','fullscreen-line'][index]));});
+            const compact=String(widths[index]<160);
+            if(c.dataset.reviewCompactActions!==compact)c.dataset.reviewCompactActions=compact;
+            const actions=[...bar.querySelectorAll('button,a')];
+            const width=(actions.filter(action=>!action.hidden).length*40+12)+'px';
+            if(c.style.getPropertyValue('--gr-actions-width')!==width)c.style.setProperty('--gr-actions-width',width);
+            actions.forEach((action,index)=>{
+                if(!action.classList.contains('gr-media-action'))action.classList.add('gr-media-action');
+                if(action.dataset.assetFavorite)return;
+                const label=index===0?(action.textContent.includes('上传')?'上传图片 / 视频':action.textContent||action.getAttribute('aria-label')||'替换素材'):index===1?'下载':'全屏';
+                if(action.getAttribute('aria-label')!==label)action.setAttribute('aria-label',label);
+                if(action.title!==label)action.title=label;
+                if(!action.querySelector('.dae-creative-icon'))action.replaceChildren(icon(['arrow-left-right-line','download-line','fullscreen-line'][index]));
+            });
         }
     }
     let layoutSignature='',layoutElements=[];
     function groupLayoutSignature(elements){
-        const state=canvasState(host.graph());
-        return JSON.stringify([state.viewport.zoom,selected,selectionActive,drag?.moved&&[drag.kind,drag.ids,drag.target],
-            groups().map(g=>[g.id,g.title,g.properties.members,g.properties.layout,g.properties.collapsed,g.properties.showNumbers,g.properties.reviewColor,g.properties.locked]),
-            elements.map(c=>[c.dataset.nodeId,c.dataset.selected,c.offsetHeight,state.cards[c.dataset.nodeId]])]);
+        const state=canvasState(host.graph()),zoom=state.viewport.zoom;
+        const groupIds=new Set(),membersInLayout=new Set(),moving=new Set(drag?.moved?drag.ids.map(String):[]);
+        const descriptors=groups().map(g=>{
+            const {members,layout,collapsed,showNumbers,reviewColor,locked,generationOutputOwner}=g.properties;
+            groupIds.add(String(g.id));
+            for(const id of members||[])membersInLayout.add(String(id));
+            const narrow=state.cards[g.id]?.width*zoom<300;
+            return [g.id,g.title,members,layout,collapsed,showNumbers,reviewColor,locked,!!generationOutputOwner,narrow];
+        });
+        // Only selected external headings consume a zoom-dependent amount of row space.
+        const geometry=[];
+        for(const c of elements){
+            const id=c.dataset.nodeId;
+            if(!groupIds.has(id)&&!membersInLayout.has(id)&&!moving.has(id))continue;
+            const heading=!groupIds.has(id)&&c.dataset.selected==='true'&&!c.querySelector('.dae-upload-stage :is(img,video)');
+            const position=state.cards[id];
+            // A drag owns the moving cards' translations until drop or cancellation.
+            geometry.push([id,c.dataset.selected,heading?zoom:null,c.offsetHeight,moving.has(id)?position?.width:position]);
+        }
+        return JSON.stringify([selected,selectionActive,drag?.moved&&[drag.kind,drag.ids,drag.target,insertion.hidden],descriptors,geometry]);
     }
     function layoutGroups(){
         const elements=[...world.querySelectorAll('.dae-creative-card')],signature=groupLayoutSignature(elements);

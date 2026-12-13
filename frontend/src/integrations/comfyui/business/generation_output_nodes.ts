@@ -30,7 +30,7 @@ export function createGenerationOutputs(node:any, app:any, history:any, createNo
     linkOutput(group);
   }
   function availableGroup(group:any) {
-    return group?.type===GROUP&&group.properties?.generationOutputOwner===String(node.id)&&!group.properties.locked&&connected(group);
+    return group?.type===GROUP&&group.properties?.generationOutputOwner===String(node.id)&&!group.properties.locked&&group.properties.members?.length===0&&connected(group);
   }
   function destinationGroup(batch:boolean) {
     const id=node.properties.generationOutputGroupId;
@@ -40,17 +40,13 @@ export function createGenerationOutputs(node:any, app:any, history:any, createNo
     }
     if(!batch)return null;
     const links=node.outputs.find((slot:any)=>slot.name==='task_report')?.links||[];
-    let latest=null;
     for(let i=links.length-1;i>=0;i--){
       const link=graph.links?.get?.(links[i])??graph.links?.[links[i]];
       const group=link&&graph.getNodeById(link.target_id);
-      if(!availableGroup(group))continue;
-      // Older workflows do not store the chosen ID. An empty connected group
-      // is a waiting destination, even if a later submission created another.
-      if(!group.properties.members.length)return group;
-      latest??=group;
+      // Older workflows may have an empty destination without a saved selection.
+      if(availableGroup(group))return group;
     }
-    return latest;
+    return null;
   }
   function assign(target:any,job:Job,options:Options) {
     const order=options.rows.findIndex(row=>row.id===job.input.recordId),label=options.rows[order]?.name||`任务 ${order+1}`;
@@ -58,15 +54,13 @@ export function createGenerationOutputs(node:any, app:any, history:any, createNo
     target.properties.generationOutput={nodeId:String(node.id),requestId:job.requestId,source:structuredClone(job.source),order,kind:job.input.config.kind};
     target.properties.materialPlaceholder={phase:'waiting',label:'排队中',detail:'正在提交任务',busy:true};
   }
-  function sortGroups() {
-    for (const group of graph._nodes || []) {
-      if (group.type !== GROUP || group.properties?.generationOutputOwner !== String(node.id) || group.properties.locked) continue;
-      group.properties.members.sort((a:any,b:any) => {
-        const left = graph.getNodeById(a), right = graph.getNodeById(b);
-        const rank = (item:any) => ranks[item?.properties?.materialPlaceholder?.phase || 'complete'] ?? 2;
-        return rank(left)-rank(right) || (left?.properties?.generationOutput?.order ?? 0)-(right?.properties?.generationOutput?.order ?? 0);
-      });
-    }
+  function sortGroup(group:any) {
+    if (group?.type !== GROUP || group.properties?.generationOutputOwner !== String(node.id) || group.properties.locked) return;
+    group.properties.members.sort((a:any,b:any) => {
+      const left = graph.getNodeById(a), right = graph.getNodeById(b);
+      const rank = (item:any) => ranks[item?.properties?.materialPlaceholder?.phase || 'complete'] ?? 2;
+      return rank(left)-rank(right) || (left?.properties?.generationOutput?.order ?? 0)-(right?.properties?.generationOutput?.order ?? 0);
+    });
   }
   return {
     activeOutput() {
@@ -90,16 +84,25 @@ export function createGenerationOutputs(node:any, app:any, history:any, createNo
     owns(requestId:string) { return !!requestId && outputs().some((item:any)=>{if(item.properties.generationOutput.requestId!==requestId)return false;if(connected(item))return true;try{return !!JSON.parse(widget(item)?.value||'{}').filename;}catch{return false;}}); },
     prepare(jobs:Job[], options:Options) {
       if (!current()) throw new Error('输出目标的工作流已变化，未提交');
-      const fresh = jobs.filter(job=>!outputs().some((item:any)=>item.properties.generationOutput.requestId===job.requestId));
+      const prior = outputs();
+      const seen = new Set<string>(prior.map((item:any)=>item.properties.generationOutput.requestId));
+      const fresh = jobs.filter(job=>{
+        if(seen.has(job.requestId))return false;
+        seen.add(job.requestId);
+        return true;
+      });
       if (!fresh.length) return;
-      const destination=destinationGroup(options.batch);
-      const waiting=destination?[]:outputs().filter((item:any)=>!item.properties.generationOutput.requestId&&connected(item)&&['','{}'].includes(widget(item)?.value)).slice(0,fresh.length);
+      // One prepared submission is one batch, including multiple attempts for a single row.
+      const batch=options.batch||fresh.length>1;
+      const destination=destinationGroup(batch);
+      const waiting=batch||destination?[]:prior.filter((item:any)=>!item.properties.generationOutput.requestId&&connected(item)&&['','{}'].includes(widget(item)?.value)).slice(0,fresh.length);
       const remaining=fresh.slice(waiting.length);
       const previous=waiting.map((target:any)=>({target,title:target.title,binding:target.properties.generationOutput,status:target.properties.materialPlaceholder}));
       const created:any[] = [], canvas = state();let existingGroup:any=null,previousMembers:any[]=[]; canvas.cards ||= {};
       const source = canvas.cards[node.id] || {x:node.pos[0],y:node.pos[1],width:900};
       // Place beside all existing output runs, leaving prior assets untouched.
-      const right = Math.max(source.x + source.width, ...outputs().map((item:any)=>{const c=canvas.cards[item.id];return c?c.x+c.width:source.x+source.width;}));
+      const groups = graph._nodes.filter((item:any)=>item.type===GROUP&&item.properties?.generationOutputOwner===String(node.id));
+      const right = Math.max(source.x + source.width, ...prior.concat(groups).map((item:any)=>{const c=canvas.cards[item.id];return c?c.x+c.width:source.x+source.width;}));
       const origin = {x:right+100,y:source.y};
       history.amend(()=>{
         try {
@@ -109,7 +112,7 @@ export function createGenerationOutputs(node:any, app:any, history:any, createNo
           });
           let group=destination;
           if(group){existingGroup=group;previousMembers=[...group.properties.members];}
-          if (options.batch && remaining.length && !group) {
+          if (batch && remaining.length && !group) {
             group = createNode(GROUP); if (!group) throw new Error('素材组节点尚未加载');
             graph.add(group);created.push(group);group.pos=[origin.x,origin.y];
             canvas.cards[group.id]={...origin,width:730,expanded:true};
@@ -126,8 +129,8 @@ export function createGenerationOutputs(node:any, app:any, history:any, createNo
             if(!group)linkOutput(target);
             group?.properties.members.push(target.id);target.__mediaUpload?.reload?.();
           }
-          sortGroups();refresh();
-          if(existingGroup&&previousMembers.length===0)node.properties.generationOutputGroupId=existingGroup.id;
+          sortGroup(group);refresh();
+          if(existingGroup)node.properties.generationOutputGroupId=existingGroup.id;
         } catch(error) {
           for(const item of created.reverse()){graph.remove(item);delete canvas.cards[item.id];}
           if(existingGroup)existingGroup.properties.members=previousMembers;
@@ -141,7 +144,8 @@ export function createGenerationOutputs(node:any, app:any, history:any, createNo
     update(reports:GenerationReport[]) {
       if(!current())return;
       const changes:{target:any;status:any;asset:any}[]=[];
-      for(const report of reports)for(const target of outputs()) {
+      const targets=outputs();
+      for(const report of reports)for(const target of targets) {
         const binding=target.properties.generationOutput;
         if(binding.requestId!==report.requestId || Object.keys({...binding.source,...report.source}).some(key=>binding.source[key]!==report.source[key as keyof typeof report.source]))continue;
         // A disconnected, replaced or manually filled target is no longer owned by this run.
@@ -161,7 +165,9 @@ export function createGenerationOutputs(node:any, app:any, history:any, createNo
       if(!changes.length)return;
       history.amend(()=>{
         for(const {target,status,asset} of changes){target.properties.materialPlaceholder=status;if(asset)widget(target).value=JSON.stringify(asset);target.__mediaUpload?.render?.();}
-        sortGroups();refresh();
+        const changedGroups = new Set(changes.map(({target})=>target.properties.generationOutput.groupId));
+        for(const id of changedGroups)if(id!=null)sortGroup(graph.getNodeById(id));
+        refresh();
       });
     },
     dispose(){disposed=true;}
