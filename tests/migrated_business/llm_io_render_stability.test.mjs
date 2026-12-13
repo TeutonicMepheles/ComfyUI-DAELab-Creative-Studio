@@ -90,9 +90,9 @@ function panel(t,env,id,{proposal=false,provider='qwen',nativeInstruction=false,
 
 test('table connections disable reverse even with one row or invalid input; disconnect restores single-image mode',t=>{
  const env=environment(t),a=panel(t,env,30),b=panel(t,env,31),table=createMaterialTable(),field=addField(table,{name:'提示词',type:'text'});
- a.state().model='gpt-6-luna';setPromptSource(table,field.id);table.records=table.records.slice(0,1);table.records[0].selected=true;table.records[0].values[field.id]='表格原文';
+ a.state().purpose='image';a.state().model='gpt-6-luna';setPromptSource(table,field.id);table.records=table.records.slice(0,1);table.records[0].selected=true;table.records[0].values[field.id]='表格原文';
  a.upstream.type='DAELAB.Table';a.upstream.widgets=[{name:'table_data',value:JSON.stringify(table)}];a.state().mode='reverse';env.tick();
- assert.equal(a.root.modes[1].disabled,true);assert.equal(a.state().mode,'polish');assert.equal(a.source.value,'表格原文');assert.equal(a.root.classList.contains('has-task-list'),true);assert.equal(b.root.modes[1].disabled,false);
+ assert.equal(a.root.modes[1].disabled,true);assert.equal(a.state().mode,'polish');assert.equal(a.source.value,'表格原文');assert.equal(a.root.classList.contains('has-task-list'),true);assert.equal(b.root.modes[1].disabled,true);
  a.state().mode='reverse';env.tick();assert.equal(a.state().mode,'polish');
  table.meta.generationInput.promptFieldId=null;a.upstream.widgets[0].value=JSON.stringify(table);env.tick();assert.equal(a.root.modes[1].disabled,true);assert.equal(a.run.disabled,true);
  a.upstream.type='TestSyntheticInput';a.upstream.snapshot={version:1,assets:[{kind:'image',url:'/view?filename=single.png'}]};env.tick();
@@ -108,7 +108,7 @@ test('opening an older saved proposal exposes explicit recovery without publishi
 test('PE table mode follows per-row reference images and model switches without bypassing missing images',t=>{
  const env=environment(t),a=panel(t,env,61),b=panel(t,env,62);
  const table={version:1,fields:[{id:'prompt',name:'Prompt',type:'json',presentation:'prompt',generationPrompt:true},{id:'image',name:'Image',type:'content'}],records:[1,2].map(i=>({id:'row-'+i,selected:true,values:{prompt:{kind:'column-template',version:1,segments:[{type:'text',text:'Subject '+i},{type:'column',fieldId:'image',assetIndex:0,assetId:'ref-'+i}]},image:[{id:'ref-'+i,kind:'image',filename:'ref-'+i+'.png',url:'/view?filename=ref-'+i+'.png'}]}})),meta:{material_columns:true,generationInput:{version:1,promptFieldId:'prompt'}}};
- a.upstream.type='DAELAB.Table';a.upstream.widgets=[{name:'table_data',value:JSON.stringify(table)}];a.state().model='qwen-image-2.1-pe';env.tick();
+ a.state().purpose='image';a.upstream.type='DAELAB.Table';a.upstream.widgets=[{name:'table_data',value:JSON.stringify(table)}];a.state().model='qwen-image-2.1-pe';env.tick();
  assert.equal(a.state().mode,'reverse');assert.equal(a.root.modes[0].disabled,true);assert.equal(a.root.modes[1].disabled,false);assert.equal(a.run.disabled,false);
  assert.match(a.image.src,/ref-1.png/);assert.equal(a.root.classList.contains('has-task-list'),true);assert.equal(b.state().mode,'polish');
  a.state().model=QWEN_MODEL;env.tick();assert.equal(a.state().mode,'polish');assert.equal(a.root.modes[1].disabled,true);assert.equal(a.run.disabled,false);
@@ -164,6 +164,7 @@ test('two unchanged panels perform no repeated DOM writes while polling fresh in
 
 test('fresh input, derived instructions, mode/error/waiting and image changes still reconcile independently',async t=>{
  const env=environment(t),a=panel(t,env,3),b=panel(t,env,4),bBefore=JSON.stringify(b.state());
+ Object.assign(a.state(),{purpose:'image',model:'gpt-6-luna'});
  a.upstream.snapshot={version:1,inputMode:'image-instructions',texts:['连线要求'],assets:[{kind:'image',filename:'first.png',name:'首图'}]};a.release.sync();
  assert.equal(a.state().mode,'reverse');assert.match(a.instruction.value,/^观察参考图片[\s\S]*连线要求$/);assert.equal(a.instruction.readOnly,true);assert.equal(a.sourceSection.hidden,true);assert.equal(a.imageSection.hidden,false);assert.equal(a.image.alt,'首图');assert.match(a.image.src,/first.png/);assert.equal(a.imageBox.classList.contains('has-image'),true);assert.equal(a.history.amends,1);assert.equal(a.history.begins,0);
  a.upstream.snapshot.assets[0]={kind:'image',filename:'second.png',name:'次图'};a.release.sync();assert.match(a.image.src,/second.png/);assert.equal(a.image.alt,'次图');
@@ -245,9 +246,9 @@ test('owning field listener persists before render and keeps focused typing/care
 
 test('slot-derived instruction and manual restoration reconcile after external saved changes without another owner or task mutation',t=>{
  const env=environment(t),a=panel(t,env,15),b=panel(t,env,16),beforeB=JSON.stringify(b.state());
- a.node.properties.llmStylePreview={...a.state(),instruction:'保存的手动要求'};env.tick();assert.equal(a.instruction.value,'保存的手动要求');
+ a.node.properties.llmStylePreview={...a.state(),purpose:'image',model:'gpt-6-luna',instruction:'保存的手动要求'};env.tick();assert.equal(a.instruction.value,'保存的手动要求');
  a.upstream.snapshot={version:1,inputMode:'image-instructions',texts:['来自 Slot 的要求'],assets:[{kind:'image',filename:'slot.png'}]};env.tick();
- assert.equal(a.state().instructionDrafts.seedance,'保存的手动要求');assert.match(a.instruction.value,/^观察参考图片[\s\S]*来自 Slot 的要求$/);assert.equal(a.instruction.readOnly,true);
+ assert.equal(a.state().instructionDrafts.image,'保存的手动要求');assert.match(a.instruction.value,/^观察参考图片[\s\S]*来自 Slot 的要求$/);assert.equal(a.instruction.readOnly,true);
  env.reset();env.tick();assert.equal(env.writes.length,0);
  a.upstream.snapshot={version:1,texts:['恢复普通输入']};env.tick();assert.equal(a.instruction.value,'保存的手动要求');assert.equal(a.instruction.readOnly,false);assert.equal(a.state().slotInstruction,undefined);assert.equal(a.state().manualInstruction,undefined);
  a.node.properties.llmStylePreview={...a.state(),instruction:'再次外部恢复'};env.tick();assert.equal(a.instruction.value,'再次外部恢复');
@@ -340,4 +341,16 @@ test('model rewrite stages a detached proposal, requires acceptance and discards
  await accept.emit('click');assert.equal(a.state().appliedIO.rows[0].result,'reviewed cat');assert.equal(review.hidden,true);
  await a.run.emit('click');assert.equal(review.hidden,false);a.state().rewriteStrength='faithful';env.tick();assert.equal(review.hidden,true);
  await accept.emit('click');assert.notEqual(a.state().appliedIO.signature,slotSignature(a.node));
+});
+
+test('video and image reconcile saved reverse mode on model and purpose changes',t=>{
+ const env=environment(t),a=panel(t,env,86);
+ const tabs={hidden:false};a.root.queries={...a.root.queries,'.llm-style-modes':tabs};
+ Object.assign(a.state(),{purpose:'video',mode:'reverse',model:'gpt-6-luna'});
+ env.tick();assert.equal(tabs.hidden,true);assert.equal(a.state().mode,'polish');
+ a.state().purpose='image';env.tick();assert.equal(tabs.hidden,false);assert.equal(a.root.modes[1].disabled,false);
+ a.state().mode='reverse';env.tick();assert.equal(a.run.disabled,true);assert.match(a.status.textContent,/参考图片/);
+ a.state().model='qwen3.8-27b-w4a8';env.tick();assert.equal(a.root.modes[1].disabled,true);assert.equal(a.state().mode,'polish');
+ a.state().model='qwen-image-2.1-pe';env.tick();assert.equal(a.state().mode,'reverse');assert.equal(a.root.modes[0].disabled,true);
+ a.state().purpose='video';env.tick();assert.equal(a.state().mode,'polish');assert.equal(a.run.disabled,true);assert.match(a.status.textContent,/文字润色/);
 });

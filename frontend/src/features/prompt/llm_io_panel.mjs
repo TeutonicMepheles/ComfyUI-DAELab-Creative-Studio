@@ -99,12 +99,19 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
         setProperty(reviewDetails,'textContent',stagedProposal?.rows.flatMap((row,index)=>[...(row.review?.added_details||[]).map(text=>`${index+1} · 新增：${text}`),...(row.review?.warnings||[]).map(text=>`${index+1} · 注意：${text}`)]).join('\n')||'');
         let rows=[],error='',waiting=false;try{rows=slotRows(node);}catch(e){error=e.message;waiting=!!e.waiting;}
         setProperty(select,'value',logicalModel(saved().model));
-        const tableInput=hasTableInput(node),pe=logicalModel(saved().model)==='qwen-image-2.1-pe',tableMode=pe?'reverse':'polish',inputKey=JSON.stringify([tableInput,rows,pe]),modes=availableModes(rows);
-        // PE processes one reference image per row through the existing reverse
-        // provider. Other table models retain the text-optimization contract.
-        if(tableInput&&!pe)modes.reverse=false;
-        if(pe){modes.polish=false;modes.reverse=modes.reverse&&rows.every(row=>row.image);}
-        if(logicalModel(saved().model)==='qwen3.8-27b-w4a8')modes.reverse=false;
+        const tableInput=hasTableInput(node),model=logicalModel(saved().model);
+        const videoPurpose=saved().purpose!=='image',pe=model==='qwen-image-2.1-pe';
+        const declared=modelCatalog.get(model)?.capability?.modes;
+        const canPolish=!pe&&(!Array.isArray(declared)||declared.includes('polish'));
+        const reverseCapable=Array.isArray(declared)?declared.includes('reverse'):pe||model==='gpt-6-luna';
+        const canReverse=!videoPurpose&&(!tableInput||pe)&&model!=='qwen3.8-27b-w4a8'&&reverseCapable;
+        const forcedMode=!canReverse?'polish':!canPolish?'reverse':null;
+        const inputKey=JSON.stringify([tableInput,rows,model,videoPurpose,canPolish,canReverse]);
+        const modes=availableModes(rows);
+        modes.reverse&&=canReverse&&(!pe||rows.every(row=>row.image));
+        modes.polish&&=canPolish;
+        const tabs=root.querySelector('.llm-style-modes');
+        if(tabs)setProperty(tabs,'hidden',videoPurpose);
         if(!rows.some(row=>row.id===selectedId))selectedId=rows[0]?.id||'';
         const selectedRow=rows.find(row=>row.id===selectedId);
         const nextRailStamp=JSON.stringify([rows.map(row=>[row.id,row.name,row.text]),selectedId]);
@@ -119,7 +126,7 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
                 item.title=row.text||row.name||'参考图片';taskRail.append(item);
             }
         }
-        if(inputKey!==lastInput||tableInput&&saved().mode!==tableMode){
+        if(inputKey!==lastInput||forcedMode&&saved().mode!==forcedMode){
             const next=snapshotJson(saved());
             const linkedInstructions=[...new Set(rows.map(r=>r.instruction).filter(Boolean))].join('\n\n');
             if(linkedInstructions){
@@ -128,8 +135,8 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
             }else if(next.slotInstruction!==undefined){
                 next.instruction=next.manualInstruction||'';setProperty(instruction,'value',next.instruction);delete next.slotInstruction;delete next.manualInstruction;
             }
-            let mode=tableInput?tableMode:linkedInstructions?'reverse':next.mode;
-            if(!tableInput&&!modes[mode]){if(modes.reverse)mode='reverse';else if(modes.polish)mode='polish';}
+            let mode=forcedMode||(linkedInstructions?'reverse':next.mode);
+            if(!forcedMode&&!modes[mode]){if(modes.reverse)mode='reverse';else if(modes.polish)mode='polish';}
             changeInstructionTarget(next,'mode',mode);
             try{if(JSON.stringify(next)!==JSON.stringify(saved())){if(nativeDocument)nativeDocument.replace(next,{derived:true});else Object.assign(saved(),next);}lastInput=inputKey;}catch(error){message=error.message;}
         }
@@ -139,7 +146,7 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
         setProperty(instruction,'value',processingInstruction(saved(),selectedRow?.instruction));
         for(const b of root.querySelectorAll('[data-mode]')){const selected=b.dataset.mode===saved().mode;setAttribute(b,'aria-pressed',String(selected));toggleAttribute(b,'data-primary',selected);}
         const mode=saved().mode||'polish',reverse=mode==='reverse',disabled=busy||!!node.mode;
-        for(const b of root.querySelectorAll('[data-purpose]')){
+        for(const b of root.querySelectorAll('button[data-purpose]')){
             const selected=b.dataset.purpose===(saved().purpose||'video');
             setAttribute(b,'aria-pressed',String(selected));setProperty(b,'disabled',disabled);
         }
@@ -150,7 +157,6 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
         const first=selectedRow?.image;setProperty(image,'hidden',!first);if(first&&image.getAttribute('src')!==first.url)image.src=first.url;setProperty(image,'alt',first?.name||'参考图片');setProperty(imageText,'hidden',!!first);toggleClass(imageBox,'has-image',!!first);
         for(const control of [source,instruction,select])setProperty(control,'disabled',disabled||control===source&&linked);
         setProperty(instruction,'readOnly',saved().slotInstruction!==undefined);
-        const videoPurpose=saved().purpose!=='image';
         for(const picker of root.querySelectorAll('[aria-label="提示词模板"]')){setProperty(picker,'hidden',false);setProperty(picker,'value',rewriteTemplateId(saved()));setProperty(picker,'disabled',disabled);}
         for(const target of root.querySelectorAll('[aria-label="目标视频模型"]')){setProperty(target,'hidden',!videoPurpose||!!saved().rewriteStrength);setProperty(target,'value',saved().videoTarget||'seedance');setProperty(target,'disabled',disabled);}
         for(const picker of root.querySelectorAll('[aria-label="生成任务"]')){
@@ -162,12 +168,19 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
             setProperty(field,'hidden',!saved().rewriteStrength||!videoPurpose||!['frames2video','lastImage2video'].includes(saved().rewriteTask));
             setProperty(field,'disabled',disabled);setProperty(field,'value',saved().rewriteDuration??'');
         }
-        for(const b of root.querySelectorAll('[data-mode]')){setProperty(b,'disabled',disabled||tableInput&&(pe?b.dataset.mode==='polish':b.dataset.mode==='reverse'));setProperty(b,'title',tableInput?(pe?'PE 按行处理参考图片':'表格输入仅支持文字优化'):'');}
+        for(const b of root.querySelectorAll('[data-mode]')){
+            const isReverse=b.dataset.mode==='reverse';
+            const allowed=isReverse?canReverse:canPolish;
+            setProperty(b,'disabled',disabled||!allowed);
+            setProperty(b,'title',allowed?'':isReverse?(tableInput&&!pe?'表格输入仅支持文字优化':'当前模型不支持图片反推'):'当前模型不支持文字润色');
+        }
         const valid=modes[mode],modelReady=canSubmitModel(modelCatalog.get(logicalModel(saved().model)));
         setProperty(run,'disabled',disabled||!!error||!valid||!modelReady);setProperty(run,'title','生成并输出优化结果');setProperty(run.lastChild,'textContent',busy?'生成中…':saved().appliedIO?'重新生成':'生成');setAttribute(run,'aria-busy',String(busy));
         setProperty(recover,'disabled',disabled||!nativeDocument);
         const receipt=saved().appliedIO;
-        setProperty(status,'textContent',error||message||(modelCatalog.get(logicalModel(saved().model))?.status==='unknown'?modelOptionPresentation(modelCatalog.get(logicalModel(saved().model))).statusLabel:'')||(receipt&&receipt.signature===signature()?(receipt.rows.some(row=>row.dialogueFallback)?'模型未完整保留对白，对应任务已按原文输出':'已输出优化结果'):rows.length&&!valid?'当前输入不支持此模式':rows.length?`${rows.length} 项输入 · 等待生成`:'请输入原始文字或连接输入'));
+        const modeHint=!canPolish&&!canReverse?'请选择支持文字润色的模型':
+            reverse&&!valid?'请连接参考图片':!canReverse&&!videoPurpose&&!tableInput&&rows.some(row=>row.image&&!row.text.trim())?'请选择支持图片反推的模型':'';
+        setProperty(status,'textContent',error||modeHint||message||(modelCatalog.get(logicalModel(saved().model))?.status==='unknown'?modelOptionPresentation(modelCatalog.get(logicalModel(saved().model))).statusLabel:'')||(receipt&&receipt.signature===signature()?(receipt.rows.some(row=>row.dialogueFallback)?'模型未完整保留对白，对应任务已按原文输出':'已输出优化结果'):rows.length&&!valid?'当前输入不支持此模式':rows.length?`${rows.length} 项输入 · 等待生成`:'请输入原始文字或连接输入'));
         task=[...generationTask.snapshot(),...(!busy&&error?[{id:'llm-input',label:waiting?'等待输入':'输入异常',state:waiting?'queued':'error',detail:error}]:[])];
         try{node.setOutputData?.(0,outputText(node));}catch{node.setOutputData?.(0,null);}
         modelControl?.sync();
@@ -175,7 +188,9 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
     on(select,'change',()=>{message='';saved().model=select.value;syncSourceBadge(select.value);changed();});for(const field of [source,instruction])on(field,'input',()=>{message='';changed();});
     for(const b of root.querySelectorAll('[data-mode]'))on(b,'click',()=>{message='';changed();});
     on(run,'click',async()=>{
-        if(disposed||busy||run.disabled||node.mode)return;
+        if(disposed||busy||node.mode)return;
+        render();
+        if(run.disabled)return;
         if(saved().purpose!=='image'&&(!saved().purpose||!saved().videoTarget)&&nativeDocument)nativeDocument.edit('设置视频提示词用途',draft=>{draft.purpose='video';draft.videoTarget??='seedance';});
         const state=saved(),graph=node.graph,stamp=signature();busy=true;message='';render();
         const current=()=>!disposed&&node.graph===graph&&(!nativeDocument||nativeDocument.canApply(proposalTicket))&&!node.mode&&signature()===stamp;
