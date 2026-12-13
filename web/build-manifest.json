@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "6698e7987ae09fcb135b22f8259ebe03e32f50d869001a8fb1ae962924ae891e",
+  "sourceFingerprint": "fc68ca7d6412bc4b0cfbd2ec0b8b61019f6ba0d29f69433bc51fa79176532a7f",
   "files": [
     {
       "path": "AGENTS.md",
@@ -96,7 +96,7 @@
     },
     {
       "path": "canvas/README.md",
-      "sha256": "e0c51b96a1fa69c6881d8813fb195b33829c95c899a2994ba29f1fb2c6889bd9"
+      "sha256": "9f05abb76f46b84b1724c74ab13e6001498eb0ba7628051c34c386acf2ac16dc"
     },
     {
       "path": "canvas/creation_menu.js",
@@ -116,7 +116,7 @@
     },
     {
       "path": "canvas/creative_canvas_view.mjs",
-      "sha256": "d0ec43949af253aeba327677a9c0abd6691892c27dfb8a25bea4e829dec627a4"
+      "sha256": "1b154aa855f56e50182b568d2ff9e463a1e22b4f5b607129d913c7635fa1758d"
     },
     {
       "path": "canvas/creative_connections.mjs",
@@ -520,7 +520,7 @@
     },
     {
       "path": "features/generation/README.md",
-      "sha256": "384d94f9a8315446c89fd3566a37c34c9584911e029f5b01219654167f01bf59"
+      "sha256": "1e225391cda2e1b75f9fd1c7b079bf911ba2aca00556ec85f51d80b9ce75ea05"
     },
     {
       "path": "features/generation/control_labels.js",
@@ -608,7 +608,7 @@
     },
     {
       "path": "features/groups/README.md",
-      "sha256": "bc64450cc2abfde05d6a56e32d933dd7e99fc570cebe94a512447e50226cdb58"
+      "sha256": "1888f16155cc7d452d96c601f83670de7fa36782439f5591d82719414a20675e"
     },
     {
       "path": "features/groups/material_group_download.js",
@@ -624,7 +624,7 @@
     },
     {
       "path": "features/groups/material_groups.mjs",
-      "sha256": "afbe5f7a05c846ae5d2e4e15f1e1e113f73c056f8e53462676cc2aa02f4b8fd3"
+      "sha256": "c89c891b24f92528419dcdd6a7699d82a10d93bece5c62d6d799a6d02dea42c4"
     },
     {
       "path": "features/models/README.md",
@@ -660,7 +660,7 @@
     },
     {
       "path": "features/prompt/README.md",
-      "sha256": "60d0d14d4c240498522249d92758965487cb38651c95f7307fa77fb4e325e026"
+      "sha256": "ad0d0897909b660f6780a85bc03c7df6d6273699129e97bb2c6d80ba5c40d8cd"
     },
     {
       "path": "features/prompt/llm_io_model.mjs",
@@ -704,11 +704,11 @@
     },
     {
       "path": "features/prompt/prompt_optimization_composer.css",
-      "sha256": "6dcac793df0bbdefda690bd22f5f06c0148343c24fcb5eb9625e406a18cf0178"
+      "sha256": "dfeba1e5a231a29d6447441b3f8cde3f2e2e48368553b96ad981ae17a6a49432"
     },
     {
       "path": "features/prompt/prompt_optimization_composer.mjs",
-      "sha256": "4449c1fed5365225a16537df5296a49da91d5c08e47d9de67bc6a6e7bc00c0c5"
+      "sha256": "d70ee504182bda76d39b8ea6df1768bee9a7eb7858180425ebb01dc98d3bd0f0"
     },
     {
       "path": "features/prompt/prompt_optimization_context_copy.mjs",
@@ -1088,7 +1088,7 @@
     },
     {
       "path": "integrations/comfyui/business/generation_output_nodes.js",
-      "sha256": "36b6d0b737c20e2ffb5beca5f315e2b502ca310c8b07a1f499bd0ce25e48ee21"
+      "sha256": "2af2533c7a911196aaad75a502364ba84def66b7a623bcb31b4063913e518af1"
     },
     {
       "path": "integrations/comfyui/business/llm_style_preview.js",
@@ -1228,7 +1228,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "b3ce1a672cc8e7d4da3ba1968f480b5cd17b9e8a44eb9b24c89c8a84f16eee9b"
+      "sha256": "92b4d5c7d3e428b7dea13bce7a5722adce4636c2a23d6785b588445487c99ba8"
     },
     {
       "path": "integrations/comfyui/media_exports.js",

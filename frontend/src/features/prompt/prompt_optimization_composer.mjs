@@ -26,6 +26,16 @@ export function createOptimizationSourceView({container,source,onLocate}){
  return {destroy(){container.replaceChildren();}};
 }
 
+function previewText(state) {
+ const labels={stale:'已过期',unchanged:'未改动',applied:'已应用',reverted:'已撤销'};
+ return state.rows.filter(row=>row.status==='succeeded' && row.after &&
+  (row.suggestionStatus==='valid' || Object.hasOwn(labels,row.suggestionStatus))).map(row=>{
+   if(state.scope==='cell')return row.after;
+   const status=labels[row.suggestionStatus];
+   return row.label+(status?' · '+status:'')+'\n'+row.after;
+  }).join('\n\n');
+}
+
 // This is only a view. The existing controller owns snapshots, transport, leases,
 // recovery and the single editor history transaction used to apply results.
 export function createOptimizationComposer({controller,container,fieldName}){
@@ -34,6 +44,15 @@ export function createOptimizationComposer({controller,container,fieldName}){
  const view=el('section',container,undefined,'opt-composer'),head=el('header',view,undefined,'opt-head');
  const title=el('span',head,'改写要求'),scope=el('span',head,'','opt-muted');
  const requirements=el('textarea',view,undefined,'opt-requirements');requirements.setAttribute('aria-label','改写要求');requirements.placeholder=DEFAULT_REQUIREMENTS;requirements.rows=4;
+ const preview=el('textarea',view,undefined,'opt-requirements opt-preview');
+ preview.setAttribute('aria-label','改写结果');preview.readOnly=true;preview.rows=4;
+ let editingBatch=null;
+ const switchView=button('改写要求',()=>{
+  editingBatch=preview.hidden?null:state.batchId;
+  render(state);
+  (preview.hidden?requirements:preview).focus();
+ });
+ switchView.classList.add('opt-switch');head.insertBefore(switchView,scope);
  const progressArea=el('div',view,undefined,'opt-progress-area'),progressLabel=el('div',progressArea,undefined,'opt-progress-label');
  const progressText=el('span',progressLabel),progressDetail=el('span',progressLabel,undefined,'opt-muted');
  const progress=el('div',progressArea,undefined,'opt-progress');progress.setAttribute('role','progressbar');progress.setAttribute('aria-label','整列改写进度');progress.setAttribute('aria-valuemin','0');progress.setAttribute('aria-valuemax','100');const bar=el('div',progress);
@@ -73,6 +92,13 @@ export function createOptimizationComposer({controller,container,fieldName}){
   if(!alive)return;state=next;rebuildModelMenu();const s=optimizationSummary(state),p=state.permissions||{},hasBatch=Boolean(state.batchId),waiting=s.pending>0&&!state.paused&&!state.stopped,locked=p.canChangeProvider===false;
   const legacy=!modelButtons.some(m=>m.item.id===state.model),selected=modelButtons.find(m=>m.item.id===state.model)?.item;
   title.textContent=state.busy&&state.operationName==='apply'?'正在应用':waiting?'正在改写':hasBatch&&!state.draftActive?(s.failed||s.unknown?'改写结束':state.paused&&s.pending||s.stopped?'改写已暂停':'改写完成'):'改写要求';
+  const result=hasBatch&&!waiting&&!s.inflight?previewText(state):'';
+  if(preview.value!==result){preview.value=result;preview.scrollTop=0;}
+  switchView.hidden=!result;
+  preview.hidden=!result||editingBatch===state.batchId;
+  requirements.hidden=!preview.hidden;
+  switchView.textContent=preview.hidden?'查看结果':'改写要求';
+  if(result&&!state.busy)title.textContent=preview.hidden?'改写要求':state.draftActive?'上次改写结果':'改写结果';
   scope.textContent=`${fieldName} · ${s.total} ${state.scope==='cell'?'格':'行'}`;
   if(!composing&&document.activeElement!==requirements)requirements.value=state.requirements||'';
   requirements.disabled=locked&&!composing;model.disabled=locked;modelName.textContent=selected?.label||'未识别模型';model.title=selected?`选择优化模型：${selected.label}`:'当前模型不在宿主目录中';logo(model,selected?.logo||'qwen');
@@ -84,10 +110,10 @@ export function createOptimizationComposer({controller,container,fieldName}){
   const unknown=state.unknownRequests?.length>0;acknowledge.hidden=!unknown;ackLabel.textContent=(state.unknownRequests||[]).some(r=>optimizationProvider(r.model)!=='qwen')?'我了解历史请求结果未知，重新生成可能重复计费':'我了解历史本地请求结果未知，将显式重新生成';
   const reason=localError||state.error||state.inactiveReason||state.quote?.reason;
   message.textContent=reason||(s.reverted?'本次应用已撤销，可使用重做恢复结果。':(!hasBatch||state.draftActive)&&state.provider!=='deepseek'?optimizationCostSummary(state):'');message.hidden=!message.textContent;message.dataset.error=String(Boolean(reason));
-  stop.hidden=!p.canStop;stop.disabled=acting||state.busy;start.hidden=Boolean(p.canStop)||hasBatch&&!p.canContinue;regenerate.hidden=!hasBatch||Boolean(p.canStop)||Boolean(p.canContinue);apply.hidden=!hasBatch||waiting||s.inflight>0;
+  stop.hidden=!p.canStop;stop.disabled=acting||state.busy;start.hidden=Boolean(p.canStop)||hasBatch&&!p.canContinue;regenerate.hidden=!hasBatch||Boolean(p.canStop)||Boolean(p.canContinue);apply.hidden=!hasBatch||waiting||s.inflight>0||Boolean(result&&preview.hidden);
   start.title=p.canContinue?(state.continuationReady?'继续剩余行':'核对继续任务'):'开始改写';start.setAttribute('aria-label',start.title);
   start.disabled=acting||state.busy||composing||Boolean(state.inactiveReason)||legacy||unknown&&!ack.checked||(!p.canSubmit&&!p.canEstimate&&!p.canContinue);
-  regenerate.disabled=acting||state.busy||composing||locked||legacy||unknown&&!ack.checked;apply.disabled=acting||state.busy||s.inflight>0||s.pending>0&&!state.paused||!p.canApplyAll;applyLabel.textContent=s.valid?`应用 ${s.valid} 行`:applicationDetail||'应用结果';
+  regenerate.disabled=acting||state.busy||composing||locked||legacy||unknown&&!ack.checked;apply.disabled=preview.hidden||acting||state.busy||s.inflight>0||s.pending>0&&!state.paused||!p.canApplyAll;applyLabel.textContent=s.valid?`应用 ${s.valid} 行`:applicationDetail||'应用结果';
   fence.hidden=!p.canFence;fence.disabled=acting||state.busy||composing;
   recover.hidden=!hasBatch||!(s.unknown||state.paused&&(s.inflight||state.error));recover.disabled=acting||state.busy;
   view.setAttribute('aria-busy',String(acting||state.busy||waiting));

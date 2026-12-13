@@ -8,7 +8,7 @@
 
 源码入口：creative_canvas_view.mjs：视图和布局同步；creative_canvas_model.mjs：daelabCreativeCanvasV1；creative_connections.mjs：原生槽位连接；creative_material_drop.mjs、creative_input_exchange.mjs：素材交换。
 
-协作边界：与 integrations/comfyui/canvas 通过宿主端口连接；与业务通过 adapter v1 交换能力和素材快照。平移缩放属于视图，不新增编辑历史。
+协作边界：与 integrations/comfyui/canvas 通过宿主端口连接；与业务通过 adapter v1 交换能力和素材快照。平移缩放只更新创作画布视图，不新增编辑历史。退出创作画布时刷新原生画布。
 
 列目标可声明原生 `inputIndex` 和 `bindMaterialColumn`。素材组接入后，持久线直接锚定对应列头 Slot；抓取列头接收端复用共享断线操作。未声明此能力的投放继续消费快照，核心不解析业务列键。
 
@@ -16,10 +16,12 @@
 
 文本生成通过 `dropOutput(node)` 创建等待节点。单条结果存入文本节点，批量结果按顺序加入已连接的文本素材组。
 
+卡片拖动复用位置同步，移动过程中不重建业务面板。连线在布局通知后测量。平移保留已有缩放控件，缩放时同步反向缩放和紧凑模式。
+
 本目录的可编辑源位于 `frontend/src/canvas/`。若在 `web/` 看到同名文档，它是构建副本；回到源码修改，再从仓库根目录构建。所有下述命令均从仓库根目录执行。
 
 ```powershell
-node --import ./tests/migrated_business/register.mjs --test tests/migrated_canvas/creative_canvas_model.test.mjs tests/migrated_canvas/creative_connections.test.mjs tests/migrated_canvas/creative_material_drop.test.mjs tests/migrated_canvas/creative_navigation.test.mjs
+node --import ./tests/migrated_business/register.mjs --test tests/migrated_canvas/canvas_navigation_layout.test.mjs tests/migrated_canvas/mixed_selection_drag.test.mjs tests/migrated_canvas/creative_canvas_model.test.mjs tests/migrated_canvas/creative_connections.test.mjs tests/migrated_canvas/creative_material_drop.test.mjs tests/migrated_canvas/creative_navigation.test.mjs
 ```
 
 Menu entries may declare frontend-owned inputTypes for real runtime sockets not

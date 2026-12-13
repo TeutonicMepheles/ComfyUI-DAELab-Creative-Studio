@@ -6,15 +6,17 @@ import {GROUP_TYPE,expandGroupSelection} from '../../frontend/src/features/group
 
 const source=readFileSync(new URL('../../frontend/src/canvas/creative_canvas_view.mjs',import.meta.url),'utf8');
 const ast=ts.createSourceFile('view.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),fns=[];
-function visit(n){if(ts.isFunctionDeclaration(n)&&['startCardDrag','moveCards','finishCardDrag'].includes(n.name?.text))fns.push(n.getText(ast));ts.forEachChild(n,visit);}visit(ast);
+function visit(n){if(ts.isFunctionDeclaration(n)&&['startCardDrag','moveCards','finishCardDrag','syncPositions','queueLayout','flushLayout'].includes(n.name?.text))fns.push(n.getText(ast));ts.forEachChild(n,visit);}visit(ast);
 function fixture(){
  const nodes=[{id:1,type:'DAELAB.MediaUpload',properties:{}},{id:2,type:'DAELAB.LibTV.VideoGenerate',properties:{}},{id:3,type:'DAELAB.ScriptParser',properties:{}}];
- const graph={getNodeById:id=>nodes.find(n=>n.id===id)},selected=new Set([1,2,3]),cards=new Map(nodes.map(n=>[n.id,{node:n,layout:{x:n.id*100,y:20}}]));
+ const graph={getNodeById:id=>nodes.find(n=>n.id===id)},selected=new Set([1,2,3]),cards=new Map(nodes.map(n=>[n.id,{node:n,element:{style:{}},layout:{x:n.id*100,y:20}}]));
  const events=[],root={focus(){},setPointerCapture(){events.push('capture');},hasPointerCapture:()=>true,releasePointerCapture(){events.push('release');}},state={viewport:{zoom:.5}};
- const globals={GROUP_TYPE,expandGroupSelection,graph,selected,cards,root,state,host:{nodes:()=>nodes},message:m=>events.push(m),select(node){selected.clear();selected.add(node.id);},raise(){},update(){},drawWires(){},dirty(){events.push('dirty');},history:{begin(){events.push('begin');},end(){events.push('end');}}};
- const api=new Function(...Object.keys(globals),`let drag=null;${fns.join('\n')}return {startCardDrag,moveCards,finishCardDrag};`)(...Object.values(globals));
+ const frames=new Map();
+ root.dispatchEvent=event=>events.push(event.type);
+ const globals={visible:true,requestAnimationFrame:fn=>{frames.set(1,fn);return 1;},cancelAnimationFrame:id=>frames.delete(id),paintSelection(){events.push('selection');},GROUP_TYPE,expandGroupSelection,graph,selected,cards,root,state,host:{nodes:()=>nodes},message:m=>events.push(m),select(node){selected.clear();selected.add(node.id);},raise(){},update(){events.push("update");},drawWires(){events.push("wires");},dirty(){events.push('dirty');},history:{begin(){events.push('begin');},end(){events.push('end');}}};
+ const api=new Function(...Object.keys(globals),`let drag=null,layoutFrame=0,viewportFrame=0;${fns.join('\n')}return {startCardDrag,moveCards,finishCardDrag};`)(...Object.values(globals));
  const event=(x=0,y=0,interactive=false)=>({button:0,pointerId:7,clientX:x,clientY:y,target:{closest:()=>interactive?{}:null},defaultPrevented:false,preventDefault(){this.defaultPrevented=true;}});
- return{api,nodes,selected,cards,events,event};
+ return{api,nodes,selected,cards,events,event,frames};
 }
 test('mixed selection moves by identical zoom-adjusted delta and commits one transaction',()=>{
  const f=fixture(),down=f.event();assert.equal(f.api.startCardDrag(f.cards.get(2),down),true);assert.equal(down.defaultPrevented,true);assert.deepEqual(f.events,[]);
@@ -49,7 +51,7 @@ test('column divider owns pointerdown ahead of selected card movement',()=>{
  assert.deepEqual(f.cards.get(3).layout,{x:300,y:20});
 });
 test('selected group expands its members once and retains ownership on commit',()=>{
- const f=fixture(),owner={id:4,type:GROUP_TYPE,properties:{members:[1]}};f.nodes.push(owner);f.cards.set(4,{node:owner,layout:{x:400,y:20}});f.selected.delete(1);f.selected.add(4);
+ const f=fixture(),owner={id:4,type:GROUP_TYPE,properties:{members:[1]}};f.nodes.push(owner);f.cards.set(4,{node:owner,element:{style:{}},layout:{x:400,y:20}});f.selected.delete(1);f.selected.add(4);
  f.api.startCardDrag(f.cards.get(2),f.event());f.api.moveCards(f.event(40,20));f.api.finishCardDrag();
  assert.deepEqual(owner.properties.members,[1]);assert.equal(f.cards.get(1).layout.x,180);assert.equal(f.cards.get(4).layout.x,480);
 });
@@ -64,3 +66,16 @@ test('selection hull covers business nodes while grouping toolbar remains materi
  position([{id:1,material:true},{id:2,material:true}]);assert.equal(createButton.hidden,false);assert.equal(selectionCount.textContent,'2 项');
 });
 
+
+test('pointer bursts translate cards without rebuilding panels or measuring wires before layout',()=>{
+ const f=fixture();
+ f.api.startCardDrag(f.cards.get(2),f.event());
+ for(let step=4;step<=40;step++)f.api.moveCards(f.event(step,20));
+ assert.deepEqual(f.events,['begin','capture']);
+ for(const [id,c] of f.cards)assert.deepEqual(c.element.style,{left:(id*100+80)+'px',top:'60px'});
+ assert.equal(f.frames.size,1);
+ f.frames.get(1)();
+ assert.deepEqual(f.events.slice(2),['dae-canvas-layout','wires']);
+ f.api.finishCardDrag(true);
+ for(const [id,c] of f.cards)assert.deepEqual(c.element.style,{left:(id*100)+'px',top:'20px'});
+});

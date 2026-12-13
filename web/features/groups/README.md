@@ -8,10 +8,12 @@
 
 选区与组工具栏提供图标加文字的保存、打组／解组入口。保存通过公共 `inputSnapshot` 和资产服务逐项收藏，组布局仍由工作流保存；解组保留成员、重新选中并使用宿主撤销。异步保存固定点击时的输入，报告部分失败，工作流切换后停止后续保存。
 
+素材组在成员、尺寸、选择、拖放目标或显示条件改变时重排。平移和无关卡片移动复用排布，缩放仍检查组计数显隐和选中空成员的标题空间。
+
 本目录的可编辑源位于 `frontend/src/features/groups/`。若在 `web/` 看到同名文档，它是构建副本；回到源码修改，再从仓库根目录构建。所有下述命令均从仓库根目录执行。
 
 ```powershell
-node --import ./tests/migrated_business/register.mjs --test tests/migrated_canvas/material_groups.test.mjs tests/migrated_canvas/mixed_group.test.mjs tests/migrated_canvas/material_projection_layout.test.mjs
+node --import ./tests/migrated_business/register.mjs --test tests/migrated_canvas/canvas_navigation_layout.test.mjs tests/migrated_canvas/mixed_selection_drag.test.mjs tests/migrated_canvas/material_groups.test.mjs tests/migrated_canvas/mixed_group.test.mjs tests/migrated_canvas/material_projection_layout.test.mjs
 ```
 
 

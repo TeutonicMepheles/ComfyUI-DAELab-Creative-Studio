@@ -534,9 +534,10 @@
       "source": "web/prompt_optimization_composer.css",
       "destination": "frontend/src/features/prompt/prompt_optimization_composer.css",
       "sourceSha256": "ee7b9ab58190582f6e7e2518910f0d397c7aed5c6b1007b914c5bb4d8de02878",
-      "destinationSha256": "6dcac793df0bbdefda690bd22f5f06c0148343c24fcb5eb9625e406a18cf0178",
+      "destinationSha256": "dfeba1e5a231a29d6447441b3f8cde3f2e2e48368553b96ad981ae17a6a49432",
       "kind": "production-source",
       "changes": [
+        "2026-12-13: Preview rewritten text before explicit table application.",
         "Selective formal-node closure; relocate by responsibility and rewrite package-relative imports/resources."
       ]
     },
@@ -544,9 +545,10 @@
       "source": "web/prompt_optimization_composer.mjs",
       "destination": "frontend/src/features/prompt/prompt_optimization_composer.mjs",
       "sourceSha256": "316ff91f418ad004696e89c8eed1c17a7ae42d5ddac3caf6b0a8039eb160af6f",
-      "destinationSha256": "4449c1fed5365225a16537df5296a49da91d5c08e47d9de67bc6a6e7bc00c0c5",
+      "destinationSha256": "d70ee504182bda76d39b8ea6df1768bee9a7eb7858180425ebb01dc98d3bd0f0",
       "kind": "production-source",
       "changes": [
+        "2026-12-13: Preview rewritten text before explicit table application.",
         "Selective formal-node closure; relocate by responsibility and rewrite package-relative imports/resources.",
         "Preflight race hardblock: ordinary 404 stays unresolved; explicit original-ID barrier competes atomically in the shared ledger, cannot execute, and allows replacement only with zero-attempt terminal cancellation. Prompt-free optimization references survive remount. Offline tests do not establish live acceptance.",
         "2026-11-04 task37: retire DeepSeek credential transport and implement explicit meeting interaction changes; retain current table schema, native identities, existing outputs and Comfy credit models. Final host validation is recorded separately.",
@@ -1594,9 +1596,10 @@
       "source": "tests/prompt_optimization_controller.test.mjs",
       "destination": "tests/migrated_business/prompt_optimization_controller.test.mjs",
       "sourceSha256": "7640063fe92e7948fb3b0e3a7d75f999ce132d2cddf24ce0eece8c0f241fa71e",
-      "destinationSha256": "387256519bbb7bc33bdddc9ded4a8f00526571a1e6a2152cdc3734778bc0fad2",
+      "destinationSha256": "560c98f96bc194587d99cd269f70b58742d525790e70b568e63782649e81900d",
       "kind": "rule-test",
       "changes": [
+        "2026-12-13: Preview rewritten text before explicit table application.",
         "Relocate original pure rules and rewrite source paths; adapt explicit native-node list dependency where required.",
         "Adapt module paths and explicit ports/shared-button DOM fixtures where required; retain original behavioral assertions.",
         "M4 explicit shared-ledger HTTP assembly, scoped native edit tickets, read-only recovery and deterministic regressions; real-provider/browser acceptance remains pending.",

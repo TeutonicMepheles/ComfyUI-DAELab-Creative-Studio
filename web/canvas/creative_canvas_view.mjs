@@ -72,13 +72,13 @@ export function createCreativeCanvas(host,{onExit=()=>{}}={}) {
     let graph=host.graph(),state=canvasState(graph),selected=new Set(),pending=null,picker=null,visible=false,drag=null;
     const portStarts=new WeakMap();let magneticPort=null,wireSource=null;let pointerPoint=null,pasteCount=0;
     const wirePaths=new Map(),wireGeometry=new WeakMap();
-    let layoutFrame=0,viewportFrame=0;
+    let layoutFrame=0,viewportFrame=0,renderedZoom;
     function flushLayout(){
         cancelAnimationFrame(layoutFrame);layoutFrame=0;root.dispatchEvent(new Event('dae-canvas-layout',{bubbles:true}));
         // Layout owners restore member positions before wire anchors are measured.
         drawWires();
     }
-    function queueLayout(){if(!layoutFrame&&visible)layoutFrame=requestAnimationFrame(flushLayout);}
+    function queueLayout(){if(!layoutFrame&&!viewportFrame&&visible)layoutFrame=requestAnimationFrame(flushLayout);}
     const reducedMotion=matchMedia('(prefers-reduced-motion:reduce)');let wireFrame=0,hoverPoint=null;
     function animateWires(){if(!wireFrame&&visible)wireFrame=requestAnimationFrame(()=>{
         wireFrame=0;
@@ -152,8 +152,29 @@ export function createCreativeCanvas(host,{onExit=()=>{}}={}) {
     });
     const canConnectOutput=node=>adapterFor(node)?.canConnectOutput?.(node)!==false;
     function compactCard(c){const limit=adapterFor(c.node)?.compactWidth,width=typeof limit==='function'?limit(c.node):limit;return Boolean(width&&c.layout.width*state.viewport.zoom<width&&workspace?.c!==c);}
-    function viewport(){cancelAnimationFrame(viewportFrame);viewportFrame=0;setMagnet(null);const v=state.viewport;root.style.setProperty('--dae-canvas-zoom',String(v.zoom));root.style.setProperty('--dae-canvas-inverse-zoom',String(1/v.zoom));world.style.transform=`translate(${v.x}px,${v.y}px) scale(${v.zoom})`;grid.style.backgroundSize=`${24*v.zoom}px ${24*v.zoom}px`;grid.style.backgroundPosition=`${v.x}px ${v.y}px`;zoomLabel.textContent=`${Math.round(v.zoom*100)}%`;for(const c of cards.values())if(c.element.dataset.compact!==String(compactCard(c)))update(c);queueLayout();}
-    function navigate(){history.updateViewport(state.viewport);if(!viewportFrame)viewportFrame=requestAnimationFrame(()=>{viewport();flushLayout();host.redraw(graph);});}
+    function viewport(){
+        cancelAnimationFrame(viewportFrame);viewportFrame=0;
+        if(magneticPort)setMagnet(null);
+        const v=state.viewport;
+        world.style.transform=`translate(${v.x}px,${v.y}px) scale(${v.zoom})`;
+        grid.style.backgroundPosition=`${v.x}px ${v.y}px`;
+        if(renderedZoom!==v.zoom){
+            renderedZoom=v.zoom;
+            root.style.setProperty('--dae-canvas-zoom',String(v.zoom));
+            root.style.setProperty('--dae-canvas-inverse-zoom',String(1/v.zoom));
+            grid.style.backgroundSize=`${24*v.zoom}px ${24*v.zoom}px`;
+            setViewProperty(zoomLabel,'textContent',`${Math.round(v.zoom*100)}%`);
+            for(const c of cards.values())if(c.element.dataset.compact!==String(compactCard(c)))update(c);
+        }
+    }
+    function navigate(){
+        history.updateViewport(state.viewport);
+        if(viewportFrame)return;
+        // A pending layout must measure the new transform, never the preceding view.
+        cancelAnimationFrame(layoutFrame);layoutFrame=0;
+        // Only the Studio viewport moved. hide() redraws the native canvas on return.
+        viewportFrame=requestAnimationFrame(()=>{viewport();flushLayout();});
+    }
     function setZoom(factor){caretReveal.suspend();state.viewport=zoomAt(state.viewport,{x:root.clientWidth/2,y:root.clientHeight/2},factor);navigate();}
     zoom.append(button('−',()=>setZoom(0.8)),zoomLabel,button('+',()=>setZoom(1.25)),button('适应',fit));
     function fit(){
@@ -203,14 +224,19 @@ export function createCreativeCanvas(host,{onExit=()=>{}}={}) {
         e.preventDefault();
         raise(c.node);root.focus({preventScroll:true});
         const owners=host.nodes(graph).filter(node=>node.type===GROUP_TYPE&&!ids.has(node.id)&&(node.properties.members||[]).some(id=>ids.has(id))).map(node=>({node,members:[...node.properties.members]}));
-        drag={kind:'card',x:e.clientX,y:e.clientY,pointer:e.pointerId,originals,owners,moved:false};
+        drag={kind:'card',x:e.clientX,y:e.clientY,pointer:e.pointerId,originals,ids,owners,moved:false};
         return true;
     }
     function finishCardDrag(cancel=false){
         const current=drag;if(current?.kind!=='card')return;
         drag=null;
         if(current.moved){
-            if(cancel){for(const owner of current.owners)owner.node.properties.members=owner.members;for(const item of current.originals){item.card.layout.x=item.x;item.card.layout.y=item.y;update(item.card);}}
+            if(cancel){
+                for(const owner of current.owners)owner.node.properties.members=owner.members;
+                for(const {card,x,y} of current.originals){card.layout.x=x;card.layout.y=y;}
+                if(current.owners.length)paintSelection();
+                syncPositions(current.ids);
+            }
             else for(const item of current.originals)item.card.node.properties.daelabLayoutRevision=(item.card.node.properties.daelabLayoutRevision||0)+1;
             dirty();history.end();drawWires();
         }
@@ -712,7 +738,7 @@ export function createCreativeCanvas(host,{onExit=()=>{}}={}) {
     function clear(){caretReveal.cancel();if(drag?.kind==='card')finishCardDrag(true);assetLibrary.close();cancelAnimationFrame(viewportFrame);viewportFrame=0;previewMaterialDrop(null);cancelAnimationFrame(layoutFrame);layoutFrame=0;cancelAnimationFrame(wireFrame);wireFrame=0;hoverPoint=null;incomingWire=null;wirePaths.clear();setMagnet(null);closeWorkspace();closePicker();for(const c of cards.values()){c.cancelWidthResize?.();resizeObserver.unobserve(c.element);clearMaterialPorts(c);adapterFor(c.node)?.panel?.(c.node)?.close?.();c.release?.();c.tasks?.destroy();c.element.remove();}cards.clear();wires.replaceChildren();selected.clear();marquee.hidden=true;delete root.dataset.panning;selectedLink=null;pending=null;drag=null;}
     function syncPositions(ids){
         for(const id of ids){const c=cards.get(id);if(c){c.element.style.left=`${c.layout.x}px`;c.element.style.top=`${c.layout.y}px`;}}
-        animateWires();queueLayout();
+        queueLayout();
     }
     function sync(){
         if(!visible)return;
@@ -1017,7 +1043,22 @@ export function createCreativeCanvas(host,{onExit=()=>{}}={}) {
         drag={kind:'marquee',x:e.clientX,y:e.clientY,base};root.setPointerCapture(e.pointerId);
     });
     root.addEventListener('pointermove',e=>{if(drag?.kind==='card'){moveCards(e);e.stopImmediatePropagation();}},true);
-    function moveCards(e){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(!drag.moved){if(Math.hypot(dx,dy)<4)return;history.begin();drag.moved=true;const moving=new Set(drag.originals.map(item=>item.card.node.id));for(const owner of drag.owners)owner.node.properties.members=owner.members.filter(id=>!moving.has(id));root.setPointerCapture(e.pointerId);}for(const item of drag.originals){item.card.layout.x=item.x+dx/state.viewport.zoom;item.card.layout.y=item.y+dy/state.viewport.zoom;update(item.card);}drawWires();}
+    function moveCards(e){
+        const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+        if(!drag.moved){
+            if(Math.hypot(dx,dy)<4)return;
+            history.begin();drag.moved=true;
+            for(const owner of drag.owners)owner.node.properties.members=owner.members.filter(id=>!drag.ids.has(id));
+            if(drag.owners.length)paintSelection();
+            root.setPointerCapture(e.pointerId);
+        }
+        for(const {card,x,y} of drag.originals){
+            card.layout.x=x+dx/state.viewport.zoom;
+            card.layout.y=y+dy/state.viewport.zoom;
+        }
+        // Translation leaves card content and local slot offsets unchanged.
+        syncPositions(drag.ids);
+    }
     root.addEventListener('pointermove',e=>{if(!drag)return;if(drag.kind==='detach'){if(drag.fromLine){if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<3)return;drag.fromLine=false;root.setPointerCapture(e.pointerId);}drag.point={x:e.clientX,y:e.clientY};animateWires();return;}if(drag.kind==='wire'){const preview=previewMaterialDrop(!drag.dropOutput&&drag.side==='output'&&drag.materialKey===undefined?drag.node:null,e.clientX,e.clientY),r=root.getBoundingClientRect(),port=nearestPort(e.clientX,e.clientY,drag);if(!preview)setMagnet(port);const target=port?.getBoundingClientRect();drag.point={x:(target?target.left+target.width/2:e.clientX)-r.left,y:(target?target.top+target.height/2:e.clientY)-r.top};previewConnection(drag,drag.point);return;}const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(drag.kind==='pan'){state.viewport.x=drag.original.x+dx;state.viewport.y=drag.original.y+dy;navigate();}else if(drag.kind==='marquee'){
             const r=root.getBoundingClientRect(),left=Math.min(drag.x,e.clientX),top=Math.min(drag.y,e.clientY),right=Math.max(drag.x,e.clientX),bottom=Math.max(drag.y,e.clientY);
             marquee.hidden=false;Object.assign(marquee.style,{left:`${left-r.left}px`,top:`${top-r.top}px`,width:`${right-left}px`,height:`${bottom-top}px`});
