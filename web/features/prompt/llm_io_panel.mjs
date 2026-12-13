@@ -1,4 +1,4 @@
-import {rewriteOptions,rewriteTemplateId} from './rewrite_templates.js';
+import {REWRITE_TEMPLATES,REWRITE_TASKS,rewriteOptions,rewriteTemplateId} from './rewrite_templates.js';
 import {modelSourceBadge,modelSourceKind} from '../models/source_badge.js';
 import {generationInputDigest} from '../generation/generation_session.js';
 import {ensureIdentity} from './prompt_optimization_model.mjs';
@@ -20,6 +20,19 @@ const setProperty=(element,key,value)=>{if(element[key]!==value)element[key]=val
 const setAttribute=(element,key,value)=>{if(element.getAttribute(key)!==value)element.setAttribute(key,value);};
 const toggleAttribute=(element,key,enabled)=>{if(element.hasAttribute(key)!==enabled)element.toggleAttribute(key,enabled);};
 const toggleClass=(element,key,enabled)=>{if(element.classList.contains(key)!==enabled)element.classList.toggle(key,enabled);};
+function syncChoices(picker,entries,purpose,legacy=false){
+    const key=purpose+(legacy?'-legacy':'');
+    if(picker.dataset.choices===key)return;
+    const options=entries.filter(entry=>entry.purpose===purpose).map(entry=>new Option(entry.label,entry.id));
+    if(legacy){
+        const current=new Option('自定义（原配置）','');
+        current.disabled=true;
+        current.hidden=true;
+        options.unshift(current);
+    }
+    picker.replaceChildren(...options);
+    picker.dataset.choices=key;
+}
 export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,source,instruction,select,modelControl=null,run,footer,materialHint}){
     const saved=()=>node.properties.llmStylePreview;
     saved().instruction??=instruction.value;
@@ -106,7 +119,7 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
         const reverseCapable=Array.isArray(declared)?declared.includes('reverse'):pe||model==='gpt-6-luna';
         const canReverse=!videoPurpose&&(!tableInput||pe)&&model!=='qwen3.8-27b-w4a8'&&reverseCapable;
         const forcedMode=!canReverse?'polish':!canPolish?'reverse':null;
-        const inputKey=JSON.stringify([tableInput,rows,model,videoPurpose,canPolish,canReverse]);
+        const inputKey=JSON.stringify([tableInput,rows]);
         const modes=availableModes(rows);
         modes.reverse&&=canReverse&&(!pe||rows.every(row=>row.image));
         modes.polish&&=canPolish;
@@ -157,11 +170,17 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
         const first=selectedRow?.image;setProperty(image,'hidden',!first);if(first&&image.getAttribute('src')!==first.url)image.src=first.url;setProperty(image,'alt',first?.name||'参考图片');setProperty(imageText,'hidden',!!first);toggleClass(imageBox,'has-image',!!first);
         for(const control of [source,instruction,select])setProperty(control,'disabled',disabled||control===source&&linked);
         setProperty(instruction,'readOnly',saved().slotInstruction!==undefined);
-        for(const picker of root.querySelectorAll('[aria-label="提示词模板"]')){setProperty(picker,'hidden',false);setProperty(picker,'value',rewriteTemplateId(saved()));setProperty(picker,'disabled',disabled);}
+        const purpose=videoPurpose?'video':'image';
+        for(const picker of root.querySelectorAll('[aria-label="提示词模板"]')){
+            const template=rewriteTemplateId(saved());
+            syncChoices(picker,REWRITE_TEMPLATES,purpose,!template);
+            setProperty(picker,'value',template);
+            setProperty(picker,'disabled',disabled);
+        }
         for(const target of root.querySelectorAll('[aria-label="目标视频模型"]')){setProperty(target,'hidden',!videoPurpose||!!saved().rewriteStrength);setProperty(target,'value',saved().videoTarget||'seedance');setProperty(target,'disabled',disabled);}
         for(const picker of root.querySelectorAll('[aria-label="生成任务"]')){
             setProperty(picker,'hidden',!saved().rewriteStrength);setProperty(picker,'disabled',disabled);
-            for(const option of picker.options){const hidden=option.dataset.purpose!==(videoPurpose?'video':'image');setProperty(option,'hidden',hidden);setProperty(option,'disabled',hidden);}
+            syncChoices(picker,REWRITE_TASKS,purpose);
             setProperty(picker,'value',saved().rewriteTask||(videoPurpose?'text2video':'text2image'));
         }
         for(const field of root.querySelectorAll('[aria-label="目标视频时长（秒）"]')){
@@ -169,17 +188,15 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
             setProperty(field,'disabled',disabled);setProperty(field,'value',saved().rewriteDuration??'');
         }
         for(const b of root.querySelectorAll('[data-mode]')){
-            const isReverse=b.dataset.mode==='reverse';
-            const allowed=isReverse?canReverse:canPolish;
-            setProperty(b,'disabled',disabled||!allowed);
-            setProperty(b,'title',allowed?'':isReverse?(tableInput&&!pe?'表格输入仅支持文字优化':'当前模型不支持图片反推'):'当前模型不支持文字润色');
+            setProperty(b,'disabled',disabled||videoPurpose);
+            setProperty(b,'title','');
         }
         const valid=modes[mode],modelReady=canSubmitModel(modelCatalog.get(logicalModel(saved().model)));
         setProperty(run,'disabled',disabled||!!error||!valid||!modelReady);setProperty(run,'title','生成并输出优化结果');setProperty(run.lastChild,'textContent',busy?'生成中…':saved().appliedIO?'重新生成':'生成');setAttribute(run,'aria-busy',String(busy));
         setProperty(recover,'disabled',disabled||!nativeDocument);
         const receipt=saved().appliedIO;
         const modeHint=!canPolish&&!canReverse?'请选择支持文字润色的模型':
-            reverse&&!valid?'请连接参考图片':!canReverse&&!videoPurpose&&!tableInput&&rows.some(row=>row.image&&!row.text.trim())?'请选择支持图片反推的模型':'';
+            reverse&&!valid?'请连接参考图片':!canReverse&&!videoPurpose&&!tableInput&&rows.some(row=>row.image&&!row.text.trim())?'请切换到图片反推':'';
         setProperty(status,'textContent',error||modeHint||message||(modelCatalog.get(logicalModel(saved().model))?.status==='unknown'?modelOptionPresentation(modelCatalog.get(logicalModel(saved().model))).statusLabel:'')||(receipt&&receipt.signature===signature()?(receipt.rows.some(row=>row.dialogueFallback)?'模型未完整保留对白，对应任务已按原文输出':'已输出优化结果'):rows.length&&!valid?'当前输入不支持此模式':rows.length?`${rows.length} 项输入 · 等待生成`:'请输入原始文字或连接输入'));
         task=[...generationTask.snapshot(),...(!busy&&error?[{id:'llm-input',label:waiting?'等待输入':'输入异常',state:waiting?'queued':'error',detail:error}]:[])];
         try{node.setOutputData?.(0,outputText(node));}catch{node.setOutputData?.(0,null);}

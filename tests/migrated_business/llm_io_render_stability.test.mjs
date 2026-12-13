@@ -88,13 +88,13 @@ function panel(t,env,id,{proposal=false,provider='qwen',nativeInstruction=false,
  return {node,upstream,state,outputs,history,nativeDocument,root,source,instruction,select,run,status,sourceSection,imageSection,imageBox,image,imageText,release};
 }
 
-test('table connections disable reverse even with one row or invalid input; disconnect restores single-image mode',t=>{
+test('table connections keep the PE switch available and validate the active model',t=>{
  const env=environment(t),a=panel(t,env,30),b=panel(t,env,31),table=createMaterialTable(),field=addField(table,{name:'提示词',type:'text'});
  a.state().purpose='image';a.state().model='gpt-6-luna';setPromptSource(table,field.id);table.records=table.records.slice(0,1);table.records[0].selected=true;table.records[0].values[field.id]='表格原文';
  a.upstream.type='DAELAB.Table';a.upstream.widgets=[{name:'table_data',value:JSON.stringify(table)}];a.state().mode='reverse';env.tick();
- assert.equal(a.root.modes[1].disabled,true);assert.equal(a.state().mode,'polish');assert.equal(a.source.value,'表格原文');assert.equal(a.root.classList.contains('has-task-list'),true);assert.equal(b.root.modes[1].disabled,true);
+ assert.equal(a.root.modes[1].disabled,false);assert.equal(a.state().mode,'polish');assert.equal(a.source.value,'表格原文');assert.equal(a.root.classList.contains('has-task-list'),true);assert.equal(b.root.modes[1].disabled,true);
  a.state().mode='reverse';env.tick();assert.equal(a.state().mode,'polish');
- table.meta.generationInput.promptFieldId=null;a.upstream.widgets[0].value=JSON.stringify(table);env.tick();assert.equal(a.root.modes[1].disabled,true);assert.equal(a.run.disabled,true);
+ table.meta.generationInput.promptFieldId=null;a.upstream.widgets[0].value=JSON.stringify(table);env.tick();assert.equal(a.root.modes[1].disabled,false);assert.equal(a.run.disabled,true);
  a.upstream.type='TestSyntheticInput';a.upstream.snapshot={version:1,assets:[{kind:'image',url:'/view?filename=single.png'}]};env.tick();
  assert.equal(a.root.modes[1].disabled,false);assert.equal(a.state().mode,'reverse');assert.equal(a.imageSection.hidden,false);
  env.reset();env.tick();assert.equal(env.writes.length,0);
@@ -109,9 +109,9 @@ test('PE table mode follows per-row reference images and model switches without 
  const env=environment(t),a=panel(t,env,61),b=panel(t,env,62);
  const table={version:1,fields:[{id:'prompt',name:'Prompt',type:'json',presentation:'prompt',generationPrompt:true},{id:'image',name:'Image',type:'content'}],records:[1,2].map(i=>({id:'row-'+i,selected:true,values:{prompt:{kind:'column-template',version:1,segments:[{type:'text',text:'Subject '+i},{type:'column',fieldId:'image',assetIndex:0,assetId:'ref-'+i}]},image:[{id:'ref-'+i,kind:'image',filename:'ref-'+i+'.png',url:'/view?filename=ref-'+i+'.png'}]}})),meta:{material_columns:true,generationInput:{version:1,promptFieldId:'prompt'}}};
  a.state().purpose='image';a.upstream.type='DAELAB.Table';a.upstream.widgets=[{name:'table_data',value:JSON.stringify(table)}];a.state().model='qwen-image-2.1-pe';env.tick();
- assert.equal(a.state().mode,'reverse');assert.equal(a.root.modes[0].disabled,true);assert.equal(a.root.modes[1].disabled,false);assert.equal(a.run.disabled,false);
+ assert.equal(a.state().mode,'reverse');assert.equal(a.root.modes[0].disabled,false);assert.equal(a.root.modes[1].disabled,false);assert.equal(a.run.disabled,false);
  assert.match(a.image.src,/ref-1.png/);assert.equal(a.root.classList.contains('has-task-list'),true);assert.equal(b.state().mode,'polish');
- a.state().model=QWEN_MODEL;env.tick();assert.equal(a.state().mode,'polish');assert.equal(a.root.modes[1].disabled,true);assert.equal(a.run.disabled,false);
+ a.state().model=QWEN_MODEL;env.tick();assert.equal(a.state().mode,'polish');assert.equal(a.root.modes[1].disabled,false);assert.equal(a.run.disabled,false);
  a.state().model='qwen-image-2.1-pe';env.tick();assert.equal(a.state().mode,'reverse');
  table.records[1].values.image=[];a.upstream.widgets[0].value=JSON.stringify(table);env.tick();assert.equal(a.run.disabled,true);
  table.records[1].values.prompt='';a.upstream.widgets[0].value=JSON.stringify(table);env.tick();assert.equal(a.run.disabled,true,'selected blank row cannot bypass PE reference validation');
@@ -350,7 +350,19 @@ test('video and image reconcile saved reverse mode on model and purpose changes'
  env.tick();assert.equal(tabs.hidden,true);assert.equal(a.state().mode,'polish');
  a.state().purpose='image';env.tick();assert.equal(tabs.hidden,false);assert.equal(a.root.modes[1].disabled,false);
  a.state().mode='reverse';env.tick();assert.equal(a.run.disabled,true);assert.match(a.status.textContent,/参考图片/);
- a.state().model='qwen3.8-27b-w4a8';env.tick();assert.equal(a.root.modes[1].disabled,true);assert.equal(a.state().mode,'polish');
- a.state().model='qwen-image-2.1-pe';env.tick();assert.equal(a.state().mode,'reverse');assert.equal(a.root.modes[0].disabled,true);
+ a.state().model='qwen3.8-27b-w4a8';env.tick();assert.equal(a.root.modes[1].disabled,false);assert.equal(a.state().mode,'polish');
+ a.state().model='qwen-image-2.1-pe';env.tick();assert.equal(a.state().mode,'reverse');assert.equal(a.root.modes[0].disabled,false);
  a.state().purpose='video';env.tick();assert.equal(a.state().mode,'polish');assert.equal(a.run.disabled,true);assert.match(a.status.textContent,/文字润色/);
+});
+
+test('returning from PE to a dual-purpose model respects explicit polish with an image connected',t=>{
+ const env=environment(t),a=panel(t,env,87);
+ a.upstream.snapshot={version:1,assets:[{kind:'image',filename:'reference.png'}]};
+ Object.assign(a.state(),{purpose:'image',mode:'reverse',model:'qwen-image-2.1-pe'});
+ env.tick();
+ Object.assign(a.state(),{mode:'polish',model:'gpt-6-luna'});
+ env.tick();
+ assert.equal(a.state().mode,'polish');
+ assert.equal(a.run.disabled,true);
+ assert.equal(a.root.modes[1].disabled,false);
 });

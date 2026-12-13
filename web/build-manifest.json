@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "83d476d34e05246bf955df06a4b1a72408589872576994bfe9581ed9cb6912cb",
+  "sourceFingerprint": "986c9ad12289bd6a1678cb94c319b78cc0dfad9bc90807136b102635c4083526",
   "files": [
     {
       "path": "AGENTS.md",
@@ -660,7 +660,7 @@
     },
     {
       "path": "features/prompt/README.md",
-      "sha256": "c1eb94ff5c68b3cdb9cd9c1fc4a5d107199ed64f9faecf2ce9fcef1a810309fc"
+      "sha256": "85e4d278b0b93ca06985270a1d1f12c393502be91999fd2ea2b1459c7a3f73d5"
     },
     {
       "path": "features/prompt/llm_io_model.mjs",
@@ -668,7 +668,7 @@
     },
     {
       "path": "features/prompt/llm_io_panel.mjs",
-      "sha256": "70d5c3fa1099d79cb86a683248e2d5be976b0b752a6f6586612daa6bf4fdab74"
+      "sha256": "3c15569234e03c118a3e15cef16e5737550f2c9ddcb5449a7b7da8435f9ee720"
     },
     {
       "path": "features/prompt/llm_local_provider.mjs",
@@ -688,7 +688,7 @@
     },
     {
       "path": "features/prompt/llm_style_preview_panel.mjs",
-      "sha256": "fb8f630f1592ef9d429174e41fd483641c0eb7978c882217b370aa601e66fd44"
+      "sha256": "da242515aa165916ac5f1d56c23257cf671f15a63312d2e58d5c8fd4ecd0045f"
     },
     {
       "path": "features/prompt/llm_task_model.mjs",
@@ -1228,7 +1228,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "809b39eb72e0a5f739c832d095e647d7e6eee92c556db152661215ab1ad4ceb2"
+      "sha256": "df5c3b7f70317c9131a679cd010c4d0f00b7bab26fd045234c41529317203832"
     },
     {
       "path": "integrations/comfyui/media_exports.js",

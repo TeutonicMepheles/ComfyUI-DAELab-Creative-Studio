@@ -1,4 +1,4 @@
-import {REWRITE_TEMPLATES,REWRITE_TASKS,chooseRewriteTemplate} from './rewrite_templates.js';
+import {chooseRewriteTemplate} from './rewrite_templates.js';
 import {DEFAULT_TEXT_INSTRUCTION,changeInstructionTarget} from './text_templates.js';
 import {stopCanvasPropagation} from '../../ui/list_editor_controls.mjs';
 import {bindIOPanel} from './llm_io_panel.mjs';
@@ -29,8 +29,24 @@ export function createLLMStylePanel(node,variant,{nativeDocument=null,checkLocal
     const saved=()=>node.properties.llmStylePreview||={version:1,mode:'polish'};
     const write=(key,value,group=null)=>{if(nativeDocument)nativeDocument.edit('编辑 LLM 配置',draft=>{draft[key]=value;},{group});else{saved()[key]=value;node.graph?.change?.();}};
     const switchTarget=(key,value)=>{
-        if(saved().rewriteStrength&&key==='purpose'){const id=(value==='image'?'qwen-':'minimax-')+saved().rewriteStrength;if(nativeDocument)nativeDocument.edit('切换模型提示词模板',draft=>chooseRewriteTemplate(draft,id));else{chooseRewriteTemplate(saved(),id);node.graph?.change?.();}sync();return;}
-if(nativeDocument)nativeDocument.edit('切换提示词模板',draft=>changeInstructionTarget(draft,key,value));else{changeInstructionTarget(saved(),key,value);node.graph?.change?.();}sync();};
+        const update=draft=>{
+            const pe='qwen-image-2.1-pe';
+            if(key==='mode'&&value==='reverse'){
+                if(draft.model!==pe)draft.polishModel=draft.model;
+                draft.model=pe;
+            }else if(key==='mode'||key==='purpose'&&value==='video'){
+                if(draft.model===pe)draft.model=draft.polishModel||'qwen3.8-27b-w4a8';
+                delete draft.polishModel;
+                changeInstructionTarget(draft,'mode','polish');
+            }
+            if(key==='purpose'&&draft.rewriteStrength){
+                chooseRewriteTemplate(draft,(value==='image'?'qwen-':'minimax-')+draft.rewriteStrength);
+            }else changeInstructionTarget(draft,key,value);
+        };
+        if(nativeDocument)nativeDocument.edit('切换提示词配置',update);
+        else{update(saved());node.graph?.change?.();}
+        sync();
+    };
     const button=(label,fn,primary=false)=>{const b=createTableButton(label,fn,primary);buttons.push(b);return b;};
     const top=el('div','llm-style-top');const badge=el('span','llm-style-badge',variant.id);top.append(badge,el('span','llm-style-caption',variant.label.slice(2)),el('span','llm-style-preview-tag','样式预览'));if(variant.id!=='B')root.append(top);
     const tabs=el('div','llm-style-modes');tabs.setAttribute('role','group');tabs.setAttribute('aria-label','处理方式');
@@ -48,12 +64,10 @@ if(nativeDocument)nativeDocument.edit('切换提示词模板',draft=>changeInstr
     const source=editor('原始文字','source',variant.id==='B'?'':SOURCE,'llm-style-source');
     const instruction=editor(variant.id==='B'?'补充要求':'处理要求','instruction',variant.id==='B'?(saved().rewriteStrength?'':DEFAULT_TEXT_INSTRUCTION):INSTRUCTION,'llm-style-instruction');
     if(variant.id==='B'){
-        const templates=el('select');templates.setAttribute('aria-label','提示词模板');const legacy=new Option('自定义（原配置）','');legacy.disabled=true;templates.add(legacy);
-        for(const template of REWRITE_TEMPLATES)templates.add(new Option(template.label,template.id));
+        const templates=el('select');templates.setAttribute('aria-label','提示词模板');
         const editRewrite=(label,fn)=>{if(nativeDocument)nativeDocument.edit(label,fn);else{fn(saved());node.graph?.change?.();}sync();};
         templates.addEventListener('change',()=>{if(templates.value)editRewrite('切换模型提示词模板',draft=>chooseRewriteTemplate(draft,templates.value));});
         const task=el('select');task.setAttribute('aria-label','生成任务');
-        for(const entry of REWRITE_TASKS){const option=new Option(entry.label,entry.id);option.dataset.purpose=entry.purpose;task.add(option);}
         task.addEventListener('change',()=>editRewrite('切换生成任务',draft=>{draft.rewriteTask=task.value;}));
         const duration=el('input');duration.type='number';duration.min='0.01';duration.max='120';duration.step='0.01';duration.placeholder='时长（秒）';duration.setAttribute('aria-label','目标视频时长（秒）');
         duration.addEventListener('change',()=>editRewrite('设置目标视频时长',draft=>{if(duration.value==='')delete draft.rewriteDuration;else draft.rewriteDuration=Number(duration.value);}));
