@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "986c9ad12289bd6a1678cb94c319b78cc0dfad9bc90807136b102635c4083526",
+  "sourceFingerprint": "56ae807417eec40ea4166acc2e9f85b3824d96e8aa7436fe18cb782cbffb3f17",
   "files": [
     {
       "path": "AGENTS.md",
@@ -660,7 +660,7 @@
     },
     {
       "path": "features/prompt/README.md",
-      "sha256": "85e4d278b0b93ca06985270a1d1f12c393502be91999fd2ea2b1459c7a3f73d5"
+      "sha256": "ce76d1115a8af5d0e84b2559bf9dcf401c760430f44f559a14384faa9474396d"
     },
     {
       "path": "features/prompt/llm_io_model.mjs",
@@ -736,7 +736,7 @@
     },
     {
       "path": "features/prompt/rewrite_templates.js",
-      "sha256": "0129dc08d8a9ddad515d28e8b47abc20f78af4b18d884f461e8d5b26a3394dca"
+      "sha256": "5304084c4e7851d7fc1b921f214ab6e33b90a649c470fe139c9aa6d79694c8d6"
     },
     {
       "path": "features/prompt/settings_popover_layout.js",
@@ -1228,7 +1228,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "df5c3b7f70317c9131a679cd010c4d0f00b7bab26fd045234c41529317203832"
+      "sha256": "3948d91e61ffcf08df70e1f85a62b99ba4e5def985831ba0e1f53873b9d095d7"
     },
     {
       "path": "integrations/comfyui/media_exports.js",

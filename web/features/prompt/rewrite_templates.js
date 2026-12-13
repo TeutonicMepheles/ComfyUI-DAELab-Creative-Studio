@@ -1,9 +1,9 @@
 import { TEXT_TEMPLATES, DEFAULT_TEXT_INSTRUCTION, processingInstruction } from './text_templates.js';
 export const REWRITE_TEMPLATES = [
-    { id: 'qwen-faithful', label: 'Qwen Image · 保真整理', purpose: 'image', strength: 'faithful' },
-    { id: 'qwen-expand', label: 'Qwen Image · 生成扩写', purpose: 'image', strength: 'expand' },
-    { id: 'minimax-faithful', label: 'MiniMax H3 · 保真整理', purpose: 'video', strength: 'faithful' },
-    { id: 'minimax-expand', label: 'MiniMax H3 · 生成扩写', purpose: 'video', strength: 'expand' },
+    { id: 'qwen-faithful', label: 'Qwen Image · 润色提示词', purpose: 'image', strength: 'faithful' },
+    { id: 'qwen-expand', label: 'Qwen Image · 扩写提示词', purpose: 'image', strength: 'expand' },
+    { id: 'minimax-faithful', label: 'MiniMax H3 · 润色提示词', purpose: 'video', strength: 'faithful' },
+    { id: 'minimax-expand', label: 'MiniMax H3 · 扩写提示词', purpose: 'video', strength: 'expand' },
 ];
 export const REWRITE_TASKS = [
     { id: 'text2image', label: '文生图', purpose: 'image' },

@@ -29,6 +29,9 @@ assert.ok(await second.locator('[data-mode=polish]').isEnabled());
 assert.ok(await second.locator('[data-mode=reverse]').isEnabled());
 const model=first.locator('select[aria-label="B 模型"]');
 async function checkOptions(panel,image){
+ const labels=await panel.locator('select[aria-label="提示词模板"]').evaluate(el=>Array.from(el.options,o=>o.text));
+ const prefix=image?'Qwen Image':'MiniMax H3';
+ assert.deepEqual(labels,[prefix+' · 润色提示词',prefix+' · 扩写提示词']);
  const values=label=>panel.locator('select[aria-label="'+label+'"]').evaluate(el=>Array.from(el.options,o=>o.value));
  assert.deepEqual(await values('提示词模板'),image?['qwen-faithful','qwen-expand']:['minimax-faithful','minimax-expand']);
  assert.deepEqual(await values('生成任务'),image?['text2image','image-edit']:['text2video','singleImage2video','frames2video','lastImage2video','reference']);
