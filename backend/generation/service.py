@@ -3,6 +3,7 @@
 All durable facts live in JobLedger. Worker references are lifecycle handles only.
 """
 from ..providers.prompt_rewrite import REWRITE_ERRORS, RewriteResultError, checked_result
+from ..providers.optimization_contract import checked_table_result
 
 import asyncio
 import threading
@@ -501,9 +502,14 @@ class GenerationService:
             return job
         if job['state'] != 'fetching':
             job = (await complete_blocking(self._transition, job, 'fetching'))
+        data = job['snapshot']['input']
+        table_rewrite = data.get('entry') == 'table' and 'rewrite' in data['optimization']
         def finish():
             if observation.text is not None:
-                text, review = checked_result(observation.text, job['snapshot']['input'])
+                if table_rewrite:
+                    text, review = checked_table_result(observation.text, data['optimization'])
+                else:
+                    text, review = checked_result(observation.text, data)
                 receipt = {'kind': 'text', 'text': text, 'metadata': {**(observation.metadata or {}), **review}}
             else:
                 refs = []
@@ -524,10 +530,10 @@ class GenerationService:
         try:
             return await complete_blocking(finish)
         except RewriteResultError as error:
-            code = error.code if job['provider'] == 'comfy-gpt-text' else 'result_unverified'
+            code = error.code if table_rewrite or job['provider'] == 'comfy-gpt-text' else 'result_unverified'
             return await complete_blocking(self._transition, await complete_blocking(self.jobs.get, job['request_id']), 'failed', error_code=code)
         except InvalidInput:
-            state = 'failed' if job['snapshot']['input'].get('rewrite') is not None else 'needs_recovery'
+            state = 'failed' if table_rewrite or data.get('rewrite') is not None else 'needs_recovery'
             return (await complete_blocking(self._transition, (await complete_blocking(self.jobs.get, job['request_id'])), state, error_code='result_unverified'))
         except Exception:
             return (await complete_blocking(self._transition, (await complete_blocking(self.jobs.get, job['request_id'])), 'needs_recovery', error_code='result_unverified'))

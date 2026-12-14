@@ -15,8 +15,8 @@ from ..contracts.errors import Conflict, InvalidInput, MissingRecord
 from ..contracts.validation import identity, clean_json
 from ..providers.contracts import ProviderUnavailable
 from ..providers.parameters import QWEN_MODEL
-from ..providers.optimization_contract import validate_snapshot, suggestion, MODEL_LIMITS
-from ..providers.optimization_instructions import INSTRUCTIONS, INSTRUCTION_VERSION, INSTRUCTION_DIGEST, INPUT_VERSION
+from ..providers.optimization_contract import validate_snapshot, table_instructions, text_suggestion, MODEL_LIMITS
+from ..providers.optimization_instructions import INSTRUCTION_VERSION, INSTRUCTION_DIGEST, INPUT_VERSION
 
 ACTIVE = {'submitting', 'submitted', 'running', 'fetching', 'needs_recovery'}
 OPERATION = 'prompt_optimization'
@@ -123,9 +123,12 @@ class OptimizationFacade:
                    'replacementAllowed': job['state'] == 'cancelled' and job['cancel_requested'] and job['attempt'] == 0}
             if job['state'] == 'succeeded':
                 text = job['result'].get('text', '')
-                row['suggestion'] = suggestion({'status': 'completed', 'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': text}]}]}, snapshot)
-                row['usage'] = job['result'].get('metadata', {}).get('usage', {})
-                row['actualCredits'] = job['result'].get('metadata', {}).get('actualCredits')
+                row['suggestion'] = text_suggestion(text, snapshot)
+                metadata = job['result'].get('metadata', {})
+                if 'rewrite' in metadata:
+                    row['suggestion']['rewrite'] = metadata['rewrite']
+                row['usage'] = metadata.get('usage', {})
+                row['actualCredits'] = metadata.get('actualCredits')
             rows.append(row)
         return {'contractVersion': 1, 'batchId': source['batchId'], 'quoteId': control['quoteId'] or source['quoteId'],
                 'range': source['range'], 'provider': self._price(source['model'])['provider'], 'currency': self._price(source['model'])['currency'], 'price': source.get('price') or self._price(source['model']),
@@ -175,11 +178,13 @@ class OptimizationFacade:
         snapshots = payload.get('rows')
         if not isinstance(snapshots, list) or not 1 <= len(snapshots) <= 500:
             raise InvalidInput('Select between 1 and 500 optimization rows.')
+        input_tokens = 0
         for s in snapshots:
             validate_snapshot(s)
             if s['model'] != payload.get('model') or s['model'] not in PROVIDERS:
                 raise ProviderUnavailable('Unsupported optimization model.')
-            count = len(INSTRUCTIONS.encode()) + len(s['inputText'].encode()) + 64
+            count = len(table_instructions(s).encode()) + len(s['inputText'].encode()) + 64
+            input_tokens += count
             if count + s['maxOutputTokens'] > MODEL_LIMITS[s['model']]['contextTokens']:
                 raise InvalidInput('完整输入与输出预算超出此模型上下文限制')
         if len({digest({k: s['target'][k] for k in ('documentId', 'tableId')}) for s in snapshots}) != 1 or len({digest(s['target']) for s in snapshots}) != len(snapshots):
@@ -188,7 +193,7 @@ class OptimizationFacade:
         self._prune()
         price = self._price(payload['model'])
         quote = {'contractVersion': 1, 'quoteId': str(uuid.uuid4()), 'snapshotDigest': digest(snapshots), 'status': 'ready',
-                 'price': price, 'provider': price['provider'], 'currency': price['currency'], 'inputTokens': sum(len(INSTRUCTIONS.encode()) + len(s['inputText'].encode()) + 64 for s in snapshots),
+                 'price': price, 'provider': price['provider'], 'currency': price['currency'], 'inputTokens': input_tokens,
                  'expectedOutputTokens': sum(min(s['maxOutputTokens'], max(32, math.ceil(len(s['input']['prompt_text'].encode()) * .65))) for s in snapshots),
                  'maxOutputTokens': sum(s['maxOutputTokens'] for s in snapshots), 'estimatedCredits': 0, 'budgetUpperCredits': 0,
                  'expiresAt': now() + 300000, 'tokenAlgorithm': 'utf8-byte-upper-bound-v1', 'processed': len(snapshots),

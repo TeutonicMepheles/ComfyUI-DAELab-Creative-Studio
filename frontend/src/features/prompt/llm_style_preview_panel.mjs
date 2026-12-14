@@ -1,4 +1,4 @@
-import {REWRITE_TEMPLATES,REWRITE_TASKS,chooseRewriteTemplate} from './rewrite_templates.js';
+import {chooseRewriteTemplate} from './rewrite_templates.js';
 import {DEFAULT_TEXT_INSTRUCTION,changeInstructionTarget} from './text_templates.js';
 import {stopCanvasPropagation} from '../../ui/list_editor_controls.mjs';
 import {bindIOPanel} from './llm_io_panel.mjs';
@@ -10,7 +10,7 @@ import {createLLMModelPicker} from './llm_model_picker.js';
 
 export const STYLE_VARIANTS=Object.freeze([
     {id:'A',label:'A 紧凑单栏',width:420,height:610},
-    {id:'B',label:'B 文本生成',width:420,height:574},
+    {id:'B',label:'B 文本生成',width:540,height:574},
     {id:'C',label:'C 指令优先',width:460,height:610},
     {id:'D',label:'D 分步编辑',width:460,height:610},
     {id:'E',label:'E 对照审阅',width:700,height:610},
@@ -29,15 +29,32 @@ export function createLLMStylePanel(node,variant,{nativeDocument=null,checkLocal
     const saved=()=>node.properties.llmStylePreview||={version:1,mode:'polish'};
     const write=(key,value,group=null)=>{if(nativeDocument)nativeDocument.edit('编辑 LLM 配置',draft=>{draft[key]=value;},{group});else{saved()[key]=value;node.graph?.change?.();}};
     const switchTarget=(key,value)=>{
-        if(saved().rewriteStrength&&key==='purpose'){const id=(value==='image'?'qwen-':'minimax-')+saved().rewriteStrength;if(nativeDocument)nativeDocument.edit('切换模型提示词模板',draft=>chooseRewriteTemplate(draft,id));else{chooseRewriteTemplate(saved(),id);node.graph?.change?.();}sync();return;}
-if(nativeDocument)nativeDocument.edit('切换提示词模板',draft=>changeInstructionTarget(draft,key,value));else{changeInstructionTarget(saved(),key,value);node.graph?.change?.();}sync();};
+        const update=draft=>{
+            const pe='qwen-image-2.1-pe';
+            if(key==='mode'&&value==='reverse'){
+                if(draft.model!==pe)draft.polishModel=draft.model;
+                draft.model=pe;
+            }else if(key==='mode'||key==='purpose'&&value==='video'){
+                if(draft.model===pe)draft.model=draft.polishModel||'qwen3.8-27b-w4a8';
+                delete draft.polishModel;
+                changeInstructionTarget(draft,'mode','polish');
+            }
+            if(key==='purpose'&&draft.rewriteStrength){
+                chooseRewriteTemplate(draft,(value==='image'?'qwen-':'minimax-')+draft.rewriteStrength);
+            }else changeInstructionTarget(draft,key,value);
+        };
+        if(nativeDocument)nativeDocument.edit('切换提示词配置',update);
+        else{update(saved());node.graph?.change?.();}
+        sync();
+    };
     const button=(label,fn,primary=false)=>{const b=createTableButton(label,fn,primary);buttons.push(b);return b;};
     const top=el('div','llm-style-top');const badge=el('span','llm-style-badge',variant.id);top.append(badge,el('span','llm-style-caption',variant.label.slice(2)),el('span','llm-style-preview-tag','样式预览'));if(variant.id!=='B')root.append(top);
     const tabs=el('div','llm-style-modes');tabs.setAttribute('role','group');tabs.setAttribute('aria-label','处理方式');
+    if(variant.id==='B')tabs.classList.add('prompt-segments');
     const modes=variant.id==='B'?MODES.slice(0,2):MODES;
     const modeButtons=modes.map(([value,label])=>{const b=button(label,()=>{if(variant.id==='B')switchTarget('mode',value);else{write('mode',value);sync();}});b.dataset.mode=value;tabs.append(b);return b;});
     if(variant.id==='B'){
-        const purposes=el('div','dae-media-types llm-prompt-purpose');purposes.setAttribute('role','group');purposes.setAttribute('aria-label','提示词用途');
+        const purposes=el('div','dae-media-types llm-prompt-purpose prompt-segments');purposes.setAttribute('role','group');purposes.setAttribute('aria-label','提示词用途');
         for(const [value,label,glyph] of [['video','视频提示词','film-line'],['image','图片提示词','image-line']]){
             const b=button(label,()=>{if((saved().purpose||'video')!==value)switchTarget('purpose',value);});
             b.classList.add('dae-media-type');b.prepend(icon(glyph));b.title=label;b.dataset.purpose=value;purposes.append(b);
@@ -47,21 +64,19 @@ if(nativeDocument)nativeDocument.edit('切换提示词模板',draft=>changeInstr
     function editor(label,key,fallback,cls){const section=el('label',`llm-style-section ${cls}`),caption=el('span','llm-style-label',label);section.append(caption);const input=el('textarea');input.setAttribute('aria-label',`${variant.id} ${label}`);input.spellcheck=false;input.value=saved()[key]??fallback;let group=null;input.addEventListener('focus',()=>{group=crypto.randomUUID();});input.addEventListener('blur',()=>{group=null;});input.addEventListener('input',()=>write(key,input.value,group));section.append(input);fields.push(input);const release=sharedFields?.bindCreativeField(input);if(release)releases.push(release);return {section,input,key,fallback,caption};}
     const source=editor('原始文字','source',variant.id==='B'?'':SOURCE,'llm-style-source');
     const instruction=editor(variant.id==='B'?'补充要求':'处理要求','instruction',variant.id==='B'?(saved().rewriteStrength?'':DEFAULT_TEXT_INSTRUCTION):INSTRUCTION,'llm-style-instruction');
+    const settings=el('div','llm-style-instruction-head');
     if(variant.id==='B'){
-        const templates=el('select');templates.setAttribute('aria-label','提示词模板');const legacy=new Option('自定义（原配置）','');legacy.disabled=true;templates.add(legacy);
-        for(const template of REWRITE_TEMPLATES)templates.add(new Option(template.label,template.id));
+        const templates=el('select');templates.setAttribute('aria-label','提示词模板');
         const editRewrite=(label,fn)=>{if(nativeDocument)nativeDocument.edit(label,fn);else{fn(saved());node.graph?.change?.();}sync();};
         templates.addEventListener('change',()=>{if(templates.value)editRewrite('切换模型提示词模板',draft=>chooseRewriteTemplate(draft,templates.value));});
         const task=el('select');task.setAttribute('aria-label','生成任务');
-        for(const entry of REWRITE_TASKS){const option=new Option(entry.label,entry.id);option.dataset.purpose=entry.purpose;task.add(option);}
         task.addEventListener('change',()=>editRewrite('切换生成任务',draft=>{draft.rewriteTask=task.value;}));
         const duration=el('input');duration.type='number';duration.min='0.01';duration.max='120';duration.step='0.01';duration.placeholder='时长（秒）';duration.setAttribute('aria-label','目标视频时长（秒）');
         duration.addEventListener('change',()=>editRewrite('设置目标视频时长',draft=>{if(duration.value==='')delete draft.rewriteDuration;else draft.rewriteDuration=Number(duration.value);}));
         const target=el('select');target.setAttribute('aria-label','目标视频模型');target.add(new Option('Seedance（历史配置）','seedance'));target.add(new Option('MiniMax H3','minimax'));
         target.addEventListener('change',()=>switchTarget('videoTarget',target.value));
-        const heading=el('div','llm-style-instruction-head');heading.append(templates,target);
-        const configuration=el('div','llm-style-instruction-head');configuration.append(task,duration);
-        instruction.section.prepend(heading,configuration);fields.push(target,templates,task,duration);
+        settings.append(templates,target,task,duration);
+        fields.push(target,templates,task,duration);
         for(const control of [templates,task,duration,target]){const release=sharedFields.bindCreativeField(control);if(release)releases.push(release);}
 
     }
@@ -81,7 +96,7 @@ if(nativeDocument)nativeDocument.edit('切换提示词模板',draft=>changeInstr
     const body=el('div','llm-style-body');
     const foldedResult=()=>{const d=el('details','llm-style-details');d.append(el('summary','','优化结果 · 示例'),result);return d;};
     if(variant.id==='A'){body.append(tabs,source.section,materials,instruction.section,foldedResult());}
-    if(variant.id==='B'){root.append(tabs);const column=el('div','llm-style-column');column.append(source.section,materials,instruction.section);body.append(column);}
+    if(variant.id==='B'){root.append(tabs);const column=el('div','llm-style-column');column.append(settings,source.section,materials,instruction.section);body.append(column);}
     if(variant.id==='C'){body.append(tabs,instruction.section);const details=el('details','llm-style-details');details.append(el('summary','','输入内容 · 1 段文字'),source.section,materials);body.append(details,result);}
     if(variant.id==='D'){const steps=[['01','输入内容',[source.section,materials]],['02','处理方式',[tabs,instruction.section]],['03','查看结果',[foldedResult()]]];for(const [num,label,children] of steps){const step=el('section','llm-style-step');const h=el('div','llm-style-step-heading');h.append(el('span','llm-style-number',num),el('span','llm-style-label',label));step.append(h,...children);body.append(step);}}
     if(variant.id==='E'){body.append(tabs);const compare=el('div','llm-style-compare');compare.append(source.section,result);body.append(compare,materials,instruction.section);}

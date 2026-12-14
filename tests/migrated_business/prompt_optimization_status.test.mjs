@@ -30,6 +30,7 @@ test('all request phases are observable; elapsed time is not a completion percen
 
 test('completion distinguishes valid, unchanged, applied, stale, invalid, unknown and stopped',()=>{
  const row={status:'succeeded',suggestionStatus:'valid',canApply:true};
+ assert.match(status({rows:[{status:'succeeded',suggestionStatus:'unchanged',rewrite:{strength:'expand'}}]}).title,/未扩写/);
  assert.equal(status({rows:[row]}).title,'优化完成，等待应用');
  assert.match(status({rows:[{status:'succeeded',suggestionStatus:'unchanged'}]}).detail,/原提示词保持不变/);
  assert.equal(status({rows:[{...row,suggestionStatus:'applied',canApply:false}]}).title,'建议已应用');

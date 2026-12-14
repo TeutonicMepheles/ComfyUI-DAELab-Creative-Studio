@@ -452,14 +452,16 @@ export function createCreativeCanvas(host,{onExit=()=>{}}={}) {
         const owner=adapterFor(c.node)?.panel?.(c.node);
         if(!attachCardPanel(c,owner))return;
         let leased=true;
-        function textOutputTarget(output){
-            const target=output.destination();
+        function textOutputTarget(output,created,reserved=[]){
+            const target=!reserved.length&&output.destination();
             if(target)return target;
-            const point=outputPosition(c.layout,[...cards.values()].map(card=>({...card.layout,height:card.element.offsetHeight})),cardWidth(output.type));
+            const occupied=[...cards.values()].map(card=>({...card.layout,height:card.element.offsetHeight}));
+            const point=outputPosition(c.layout,occupied.concat(reserved),cardWidth(output.type));
             const v=state.viewport,newTarget=createNode(output.type,{x:point.x*v.zoom+v.x,y:point.y*v.zoom+v.y});
             if(!newTarget)throw new Error('无法创建优化结果');
             try{output.bind(newTarget,false);}
             catch(error){host.removeNode(graph,newTarget);delete state.cards[newTarget.id];throw error;}
+            created?.push(newTarget);
             return newTarget;
         }
         const context=Object.freeze({
@@ -495,18 +497,22 @@ export function createCreativeCanvas(host,{onExit=()=>{}}={}) {
                 let target,widget,previousMembers;
                 history.begin();
                 try{
-                    target=textOutputTarget(output);
+                    target=textOutputTarget(output,created);
                     if(target.type===GROUP_TYPE){
                         previousMembers=[...target.properties.members];
-                        const origin=state.cards[target.id],v=state.viewport;
+                        // New groups do not have measured cards until the transaction is published.
+                        const reserved=[],v=state.viewport;
                         for(const [index,text] of texts.entries()){
-                            const member=createNode('DAELAB.TextInput',{x:(origin.x+index%2*356)*v.zoom+v.x,y:(origin.y+Math.floor(index/2)*260)*v.zoom+v.y});
+                            const group=index===0?target:textOutputTarget(output,created,reserved);
+                            const origin=state.cards[group.id];
+                            reserved.push({...origin,width:cardWidth(GROUP_TYPE),height:260+28/v.zoom});
+                            const member=createNode('DAELAB.TextInput',{x:origin.x*v.zoom+v.x,y:origin.y*v.zoom+v.y});
                             if(!member)throw new Error('无法创建结果文本框');
                             created.push(member);
                             const field=member.widgets?.find(w=>w.name==='text');
                             if(!field)throw new Error('文本节点格式不兼容');
-                            field.value=text;member.title=`优化结果 ${previousMembers.length+index+1}`;
-                            target.properties.members.push(member.id);
+                            field.value=text;member.title=`优化结果 ${index+1}`;
+                            group.properties.members.push(member.id);
                         }
                     }else{
                         widget=target.widgets?.find(w=>w.name==='text');
@@ -517,7 +523,7 @@ export function createCreativeCanvas(host,{onExit=()=>{}}={}) {
                     dirty();sync();host.tickGroups();select(target);return true;
                 }catch(error){
                     if(previousMembers)target.properties.members=previousMembers;
-                    for(const item of created){host.removeNode(graph,item);delete state.cards[item.id];}
+                    for(const item of created.reverse()){host.removeNode(graph,item);delete state.cards[item.id];}
                     throw error;
                 }finally{history.end();sync();}
             },

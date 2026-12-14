@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "fc68ca7d6412bc4b0cfbd2ec0b8b61019f6ba0d29f69433bc51fa79176532a7f",
+  "sourceFingerprint": "f46f289a3abcf4300707656026faff4c4b1ea82079984eec5ee8cb1db64f7b24",
   "files": [
     {
       "path": "AGENTS.md",
@@ -68,7 +68,7 @@
     },
     {
       "path": "application/table_material_output.mjs",
-      "sha256": "c3a7872119ac1e7936a3eda72267ab49ef486525ffe0164dcabfebd82f509339"
+      "sha256": "3f50c22faffdb13f02714d5ffa6a5ef7a9e6c11f2277b95b1c170c6726587b94"
     },
     {
       "path": "application/table_model.mjs",
@@ -76,7 +76,7 @@
     },
     {
       "path": "application/table_presentation.mjs",
-      "sha256": "1ca97d71f6b402026465e05e65aaf6925644591bd891b2ef183a120e32115ae1"
+      "sha256": "fcfe41e2ecd78726d4a5504df8de52141a52a5723f82cff3547527abf59e8f1b"
     },
     {
       "path": "application/table_reference_options.mjs",
@@ -96,7 +96,7 @@
     },
     {
       "path": "canvas/README.md",
-      "sha256": "9f05abb76f46b84b1724c74ab13e6001498eb0ba7628051c34c386acf2ac16dc"
+      "sha256": "944a06c36d94481a0d430dcd69572033e42bf15fa4f43754365aba3b279132e0"
     },
     {
       "path": "canvas/creation_menu.js",
@@ -116,7 +116,7 @@
     },
     {
       "path": "canvas/creative_canvas_view.mjs",
-      "sha256": "1b154aa855f56e50182b568d2ff9e463a1e22b4f5b607129d913c7635fa1758d"
+      "sha256": "cbe4378b3a5cfd517935ca45016cecd0c8539a35e6a8e3eb64902ca6d9d97ee9"
     },
     {
       "path": "canvas/creative_connections.mjs",
@@ -520,7 +520,7 @@
     },
     {
       "path": "features/generation/README.md",
-      "sha256": "1e225391cda2e1b75f9fd1c7b079bf911ba2aca00556ec85f51d80b9ce75ea05"
+      "sha256": "b006a7db1d8d682af3731a36d1bd37c0827830a31c4b7bef30a8a51716aec418"
     },
     {
       "path": "features/generation/control_labels.js",
@@ -660,7 +660,7 @@
     },
     {
       "path": "features/prompt/README.md",
-      "sha256": "ad0d0897909b660f6780a85bc03c7df6d6273699129e97bb2c6d80ba5c40d8cd"
+      "sha256": "68902b999947517f02b4a8f3ad78b0ad9f7290a60a70d55e80f34376426bb88d"
     },
     {
       "path": "features/prompt/llm_io_model.mjs",
@@ -668,11 +668,11 @@
     },
     {
       "path": "features/prompt/llm_io_panel.mjs",
-      "sha256": "41d3450939661bbc2f462ef9cc936bac96c6ffe00eab6adac1095de35bb9a430"
+      "sha256": "72ddb994cd48fc5f4801c188470123668198390374b4ea73686bfa2137065482"
     },
     {
       "path": "features/prompt/llm_local_provider.mjs",
-      "sha256": "d3e6e6d9b7fdd850da7e84f293a28b39765f01ce4f801732249bc65e59274988"
+      "sha256": "15e74c511469334dff54b90b7e85fafec12862606b7cbb2ee3602e2e9b88aeeb"
     },
     {
       "path": "features/prompt/llm_model_picker.js",
@@ -684,11 +684,11 @@
     },
     {
       "path": "features/prompt/llm_style_preview.css",
-      "sha256": "4c421a1ff54a63b4e67e2a7c3de6f906394d182988fab0c8e42c9bec592ffb7f"
+      "sha256": "6e99d8bb16f90493000211fd00ad5b557c29b762525c28bb2fca02e4d273f1ae"
     },
     {
       "path": "features/prompt/llm_style_preview_panel.mjs",
-      "sha256": "fb8f630f1592ef9d429174e41fd483641c0eb7978c882217b370aa601e66fd44"
+      "sha256": "263508ec10f6d4c41479e6a432c46426f8a3c4268112d4037e1fab0d5fc29fed"
     },
     {
       "path": "features/prompt/llm_task_model.mjs",
@@ -704,11 +704,11 @@
     },
     {
       "path": "features/prompt/prompt_optimization_composer.css",
-      "sha256": "dfeba1e5a231a29d6447441b3f8cde3f2e2e48368553b96ad981ae17a6a49432"
+      "sha256": "f51b0a645c07f20ac0705297c601e50b9e0fcfa65065cc33035f2ff1f747e7b4"
     },
     {
       "path": "features/prompt/prompt_optimization_composer.mjs",
-      "sha256": "d70ee504182bda76d39b8ea6df1768bee9a7eb7858180425ebb01dc98d3bd0f0"
+      "sha256": "4126e0fffa642c9adb12712a261f3092e5db1df471e844072186478efc7e5089"
     },
     {
       "path": "features/prompt/prompt_optimization_context_copy.mjs",
@@ -716,11 +716,11 @@
     },
     {
       "path": "features/prompt/prompt_optimization_controller.mjs",
-      "sha256": "b5981296e0990476752336e325b2a9ff0dd0d91b68f71f657ff834664e50a14f"
+      "sha256": "f13b0b26fe3261b5478afc649c3f5fddc841a036d8b4e5570b0b06bae6e02ef5"
     },
     {
       "path": "features/prompt/prompt_optimization_model.mjs",
-      "sha256": "7fe6c445d77a15882eb691e313e607bedfd38fe832b98139ed4c2ff6e49e24c4"
+      "sha256": "5698502ca207f93857fa41e7d8797669846f4ab9412a1e5682359d018c026f71"
     },
     {
       "path": "features/prompt/prompt_optimization_panel.mjs",
@@ -728,15 +728,23 @@
     },
     {
       "path": "features/prompt/prompt_optimization_status.mjs",
-      "sha256": "10c65fd9a79d494cbec062bcb7db5d0607992eba5e3a3d51891359059e95d06f"
+      "sha256": "154f83905d8478c296b06e80f5f49674fb8fc6eccf70af7780dbb745b060abb4"
     },
     {
       "path": "features/prompt/prompt_optimization_summary.mjs",
-      "sha256": "6e02666081e085f90fd7ee7989becd85bb79ed6a7d7b5065b8f3ef6511f087be"
+      "sha256": "a4a832a3614e7117a02257eccf1f3b136d7b9cca33b365fb4bd39813d03e672a"
+    },
+    {
+      "path": "features/prompt/prompt_task_rail.css",
+      "sha256": "c3329ab750fa9031cbb5507430a95054f71fa5bb7afbea46b552081fdb093088"
+    },
+    {
+      "path": "features/prompt/prompt_task_rail.js",
+      "sha256": "342b4b56454646d44eb3c6bec703e2ab0aac4dc7b66e800069ee0743ce9711df"
     },
     {
       "path": "features/prompt/rewrite_templates.js",
-      "sha256": "0129dc08d8a9ddad515d28e8b47abc20f78af4b18d884f461e8d5b26a3394dca"
+      "sha256": "8f5c656075d5737d8de0dd763d9772db869edf92a4af7d7ffc527209695b0791"
     },
     {
       "path": "features/prompt/settings_popover_layout.js",
@@ -752,7 +760,7 @@
     },
     {
       "path": "features/prompt/table_prompt_settings.mjs",
-      "sha256": "68357ea6d34dd16b81a4529e04ae91158163447e2201d1105de54b22a6c82b11"
+      "sha256": "bbfb968e1413c5c715623fd8cad7133dc41278dcd8be30438bfd2d92505d9c45"
     },
     {
       "path": "features/prompt/table_prompt_source.mjs",
@@ -769,6 +777,10 @@
     {
       "path": "features/prompt/table_prompt_template_editor.mjs",
       "sha256": "6348222ce7fdcbfa41d650a90a51dbf65248ab823466e1d7e8f69425cf5b75ed"
+    },
+    {
+      "path": "features/prompt/table_rewrite.js",
+      "sha256": "6ba82d13c6397fd9e1145adc2e1734dec555856d62b2a402b6477463de195b5c"
     },
     {
       "path": "features/prompt/text_templates.js",
@@ -1088,11 +1100,11 @@
     },
     {
       "path": "integrations/comfyui/business/generation_output_nodes.js",
-      "sha256": "2af2533c7a911196aaad75a502364ba84def66b7a623bcb31b4063913e518af1"
+      "sha256": "c9bd483084e9bf5213bef40486eacdb6514698f64cbc829192e349240aee163b"
     },
     {
       "path": "integrations/comfyui/business/llm_style_preview.js",
-      "sha256": "dd65d3ed91c98f94f5c8cab8d9ee24dcda42d98753d08daeccd9f92240d09f6e"
+      "sha256": "066c2bc23a72f18034e97a3338dc5d2a9b82dec30e07ac58955ff8c912d438a8"
     },
     {
       "path": "integrations/comfyui/business/model_catalog_discovery.mjs",
@@ -1228,7 +1240,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "92b4d5c7d3e428b7dea13bce7a5722adce4636c2a23d6785b588445487c99ba8"
+      "sha256": "1e27acd88f622d077c3d2a7e5bd16a726087c5c7d32b5e59e279004fa7158aae"
     },
     {
       "path": "integrations/comfyui/media_exports.js",

@@ -9,8 +9,7 @@ from .contracts import Observation, ProviderUnavailable, SubmissionRejected, Sub
 from .parameters import QWEN_MODEL
 from .canvas_instructions import INSTRUCTIONS, purpose_instruction, reverse_instruction
 from .prompt_rewrite import instructions as rewrite_instructions
-from .optimization_instructions import INSTRUCTIONS as TABLE_INSTRUCTIONS
-from .optimization_contract import validate_snapshot, suggestion
+from .optimization_contract import validate_snapshot, table_instructions, text_suggestion
 
 
 def image_payload(raw):
@@ -39,7 +38,7 @@ def qwen_request(data, image_bytes=None):
             validate_snapshot(snapshot)
         except (TypeError, ValueError, KeyError):
             raise InvalidInput('Frozen optimization input violates the fixed reference contract.') from None
-        text, instructions, context, maximum = snapshot['inputText'], TABLE_INSTRUCTIONS, 16384, snapshot['maxOutputTokens']
+        text, instructions, context, maximum = snapshot['inputText'], table_instructions(snapshot), 16384, snapshot['maxOutputTokens']
         if image_bytes is not None:
             raise InvalidInput('Table optimization receives protected text, not image pixels.')
     else:
@@ -153,8 +152,8 @@ class QwenProvider:
         if not result.get('done') or result.get('done_reason') != 'stop' or not isinstance(text, str) or not text.strip():
             return Observation('failed', 'qwen-' + request_id, error_code='incomplete_text_response')
         data = snapshot['input']
-        if data.get('entry') == 'table':
-            checked = suggestion({'status': 'completed', 'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': text}]}]}, data['optimization'])
+        if data.get('entry') == 'table' and 'rewrite' not in data['optimization']:
+            checked = text_suggestion(text, data['optimization'])
             if checked['status'] == 'invalid':
                 return Observation('failed', 'qwen-' + request_id, error_code='protected_reference_violation')
         usage = {key: result.get(key) for key in ('prompt_eval_count', 'eval_count', 'total_duration')}

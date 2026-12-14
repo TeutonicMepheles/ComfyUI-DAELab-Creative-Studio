@@ -1,9 +1,9 @@
 import { TEXT_TEMPLATES, DEFAULT_TEXT_INSTRUCTION, processingInstruction } from './text_templates.js';
 export const REWRITE_TEMPLATES = [
-    { id: 'qwen-faithful', label: 'Qwen Image · 保真整理', purpose: 'image', strength: 'faithful' },
-    { id: 'qwen-expand', label: 'Qwen Image · 生成扩写', purpose: 'image', strength: 'expand' },
-    { id: 'minimax-faithful', label: 'MiniMax H3 · 保真整理', purpose: 'video', strength: 'faithful' },
-    { id: 'minimax-expand', label: 'MiniMax H3 · 生成扩写', purpose: 'video', strength: 'expand' },
+    { id: 'qwen-faithful', label: 'Qwen Image · 润色提示词', purpose: 'image', strength: 'faithful' },
+    { id: 'qwen-expand', label: 'Qwen Image · 扩写提示词', purpose: 'image', strength: 'expand' },
+    { id: 'minimax-faithful', label: 'MiniMax H3 · 润色提示词', purpose: 'video', strength: 'faithful' },
+    { id: 'minimax-expand', label: 'MiniMax H3 · 扩写提示词', purpose: 'video', strength: 'expand' },
 ];
 export const REWRITE_TASKS = [
     { id: 'text2image', label: '文生图', purpose: 'image' },
@@ -46,4 +46,14 @@ export function rewriteOptions(state) {
     const task = state.rewriteTask || (state.purpose === 'image' ? 'text2image' : 'text2video');
     return { version: 1, strength: state.rewriteStrength, task,
         ...(state.rewriteDuration !== undefined && state.purpose === 'video' ? { duration: state.rewriteDuration } : {}) };
+}
+// Request-only guidance. Keep user drafts, linked instructions and restored snapshots untouched.
+export function imageExpansionRule(task) {
+    const target = task === 'text2image'
+        ? '仅围绕已明确的主体，具体描述主体在画面中的位置、受光方向或已知材质的表面质感，至少选一项。'
+        : task === 'image-edit'
+            ? '仅细化指定对象的目标效果，说明修改边界、与周围的衔接或如何保留原有明暗层次，至少选一项。不得扩大修改范围。'
+            : '';
+    return target ? '原文和用户补充要求中的限制优先。允许扩写时，在正文中至少补充一条具体可见的细节，不能只改写措辞或重复限制。'
+        + target + '不新增人物、物体或产品特征，不推测未见画面或引用内容。只有引用、信息不足或限制不允许时，不强行增补。' : '';
 }

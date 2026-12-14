@@ -47,7 +47,7 @@ def verified_inputs(root):
     return fixtures, manifest
 
 
-def esm_sources(entry):
+def esm_sources(entry, aliases):
     """Hash the actual relative-import closure before executing its entrypoint."""
     sources = {}
     def visit(path):
@@ -59,17 +59,36 @@ def esm_sources(entry):
         for imported in re.findall(r"(?:from\s*|import\s*)['\"]([^'\"]+)['\"]", path.read_text('utf-8')):
             if not imported.startswith('.'):
                 raise ValueError('The snapshot builder must have only local pure ESM imports.')
-            visit(safe_relative(ROOT, (path.parent / imported.split('?', 1)[0]).relative_to(ROOT)))
+            child = safe_relative(ROOT, (path.parent / imported.split('?', 1)[0]).relative_to(ROOT))
+            # Production TS imports use the final .js URL. Execute and fingerprint
+            # the same owning source without depending on a previous web build.
+            if child.suffix == '.js' and not child.exists():
+                source = safe_relative(ROOT, child.with_suffix('.ts').relative_to(ROOT))
+                if source.is_file():
+                    aliases[child.as_uri()] = source.as_uri()
+                    child = source
+            visit(child)
     visit(entry)
     return sources
 
 
 def freeze_table(fixtures, node='node'):
     entry = ROOT / 'frontend/src/features/prompt/prompt_optimization_model.mjs'
-    sources = esm_sources(entry)
+    aliases = {}
+    sources = esm_sources(entry, aliases)
     payload = {'module': entry.as_uri(), 'table': fixtures['table'],
                'samples': [s for s in fixtures['samples'] if s['entry'] == 'table-row']}
-    completed = subprocess.run([node, '--input-type=module', '-e', _NODE_FREEZE],
+    loader = """import {registerHooks} from 'node:module';
+const aliases = new Map(Object.entries(%s));
+registerHooks({resolve(specifier, context, next){
+    if (context.parentURL && specifier.startsWith('.')) {
+        const url = aliases.get(new URL(specifier, context.parentURL).href);
+        if (url) return {url, shortCircuit:true};
+    }
+    return next(specifier,context);
+}});
+""" % json.dumps(aliases)
+    completed = subprocess.run([node, '--experimental-strip-types', '--input-type=module', '-e', loader + _NODE_FREEZE],
                                input=json.dumps(payload, ensure_ascii=False), encoding='utf-8',
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=False)
     if completed.returncode:

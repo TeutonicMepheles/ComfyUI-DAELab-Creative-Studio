@@ -476,7 +476,7 @@ export function createGenerationSetting(spec,config,onChange,unrestricted=false)
  input.onchange=()=>{if(!input.reportValidity())return;if(unrestricted&&input.type!=='checkbox'&&input.value==='')delete config.settings[spec.name];else config.settings[spec.name]=input.type==='checkbox'?input.checked:select?values[Number(input.value)]:input.type==='number'?Number(input.value):input.value;onChange();};
  return wrapper;
 }
-export function createSettingsPopover(anchor,title,onClose,{placement='below',onEscape=()=>false,resolveAnchor=null}={}){
+export function createSettingsPopover(anchor,title,onClose,{placement='below',onEscape=()=>false,resolveAnchor=null,aboveBoundary=null}={}){
  const root=document.createElement('div');root.className='dae-ui generation-settings-popover generation-form';root.id='generation-setting-'+crypto.randomUUID();root.setAttribute('role','dialog');root.setAttribute('aria-label',title);
  const heading=document.createElement('strong');heading.textContent=title;root.append(heading);document.body.append(root);anchor.setAttribute('aria-expanded','true');anchor.setAttribute('aria-controls',root.id);
  const settingsBar=anchor.dataset.setting==='parameters'?anchor.closest('.generation-prompt-settings'):null;
@@ -486,7 +486,18 @@ export function createSettingsPopover(anchor,title,onClose,{placement='below',on
  const place=event=>{if(event?.type==='scroll'&&root.contains(event.target))return;const current=currentAnchor();if(!current)return;const r=current.getBoundingClientRect(),bar=settingsBar?.getBoundingClientRect(),scale=bar&&settingsBar.offsetHeight?bar.height/settingsBar.offsetHeight:current.offsetWidth?r.width/current.offsetWidth:1,modelMenu=root.classList.contains('generation-model-popover'),triggerIcon=modelMenu?current.querySelector('.dae-table-icon'):null,optionIcon=modelMenu?root.querySelector('.generation-model-icon'):null;
   root.style.transformOrigin='top left';root.style.transform=`scale(${scale})`;root.style.maxWidth=Math.max(0,(innerWidth-16)/scale)+'px';
   if(modelMenu){const style=getComputedStyle(current);root.style.setProperty('--generation-model-font-size',parseFloat(style.fontSize)+'px');root.style.setProperty('--generation-model-weight',style.fontWeight);root.style.setProperty('--generation-model-scale','1');root.style.setProperty('--generation-model-gap',(parseFloat(style.columnGap)||7)+'px');const badge=current.querySelector('.generation-model-source');if(badge)root.style.setProperty('--generation-model-badge-font-size',parseFloat(getComputedStyle(badge).fontSize)+'px');root.style.setProperty('--generation-model-icon-size',(triggerIcon?.offsetWidth||18)+'px');}
-  if(placement==='above'){
+  if(placement==='above'&&aboveBoundary&&scale>0){
+   const {top,ceiling}=aboveBoundary(r);
+   const available=Math.max(0,top-ceiling-16);
+   root.style.maxHeight=available/scale+'px';
+   root.style.paddingBlock=available/scale<80?'2px':'';
+   root.style.visibility=available/scale<8?'hidden':'';
+   root.style.left=abovePopoverLayout(r,{width:innerWidth,height:innerHeight},{width:root.offsetWidth*scale,height:0}).left+'px';
+   // Keep the lower edge fixed even when asynchronous results change the height.
+   root.style.transformOrigin='bottom left';
+   root.style.bottom=innerHeight-top+8+'px';
+   root.style.top='auto';
+  }else if(placement==='above'){
    const position={left:r.left,top:r.top};
    if(bar&&scale){offsetInBar??=(r.left-bar.left)/scale;position.left=bar.left+offsetInBar*scale;}
    const alignment=triggerIcon&&optionIcon?{anchorCenter:triggerIcon.getBoundingClientRect().left+triggerIcon.getBoundingClientRect().width/2,iconOffset:optionIcon.getBoundingClientRect().left+optionIcon.getBoundingClientRect().width/2-root.getBoundingClientRect().left}:undefined;

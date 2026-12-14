@@ -77,8 +77,9 @@
     },
     {
       "destination": "frontend/src/canvas/creative_canvas_view.mjs",
-      "destinationSha256": "1b154aa855f56e50182b568d2ff9e463a1e22b4f5b607129d913c7635fa1758d",
+      "destinationSha256": "f8ddea9db7f77909d31f5bd7789e834b77f02ad951049c38553d268c5db7bcf4",
       "changes": [
+        "2026-12-14: Give each batch text result a separate connected group and roll back new outputs on failure.",
         "2026-12-13: Limit drag and viewport updates to changed geometry and group layout.",
         "2026-11-03: Preserve Comfy enqueue acknowledgements, show visual image settings and numeric credits, and materialize single cells and selected local files as independent nodes.",
         "2026-11-03: Unify selection rings and mixed-node drag ownership; preserve interactive controls, cancellation and native undo, and cover the complete selection hull.",

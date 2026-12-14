@@ -20,7 +20,7 @@ class Element extends EventTarget {
   querySelector(){return null;}
   querySelectorAll(){return [];}
   remove(){this.isConnected=false;}
-  before(){} after(){}
+  before(node){this.beforeNode=node;} after(){}
   closest(){return new Element();}
   get lastChild(){return this.children.at(-1)||this;}
 }
@@ -67,7 +67,7 @@ test('actual LLM explicit recovery and undo use native document history under th
   const root=new Element(),source=new Element(),instruction=new Element(),select=new Element(),run=new Element(),result=new Element(),heading=new Element(),materialHint=new Element();materialHint.parentElement=new Element();result.querySelector=()=>heading;select.add=option=>select.append(option);
   const release=bindIOPanel({node,nativeDocument:binding.doc,root,source,instruction,select,run,footer:result,materialHint});
   try{
-    const recover=root.children.find(child=>child.textContent==='恢复原结果');
+    const recover=run.beforeNode;assert.equal(recover.getAttribute('aria-label'),'恢复原结果');
     assert.ok(recover);assert.equal(node.properties.llmStylePreview.appliedIO,undefined);
     await recover.onclick({preventDefault(){},stopPropagation(){}});
     assert.equal(binding.steps,1);assert.equal(node.properties.llmStylePreview.appliedIO.requestId,'synthetic-review');

@@ -91,6 +91,14 @@ function dom(t){
   return {root,source,instruction,select,run,footer,materialHint};
 }
 
+function assertPanelActions({footer,run}){
+  assert.equal(footer.children.length,2);
+  const [recover,generate]=footer.children;
+  assert.ok(recover.classList.contains('llm-recover'));
+  assert.equal(recover.getAttribute('aria-label'),'恢复原结果');
+  assert.equal(generate,run);
+}
+
 test('native onAdded before onConfigure rebinds the actual two-row output panel and retires the prior owner',t=>{
   const source=fs.readFileSync(new URL('../../frontend/src/integrations/comfyui/business/llm_style_preview.js',import.meta.url),'utf8');
   const tree=ts.createSourceFile('entry.js',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
@@ -120,11 +128,11 @@ test('native onAdded before onConfigure rebinds the actual two-row output panel 
   const upstream={id:8,type:'Synthetic',mode:0},symbol=Symbol.for('DAELAB.CreativeCanvas.API.v1'),previous=globalThis[symbol];
   globalThis[symbol]={inputSnapshot:()=>({version:1,rows})};t.after(()=>{if(previous===undefined)delete globalThis[symbol];else globalThis[symbol]=previous;node.onRemoved();});
   node.graph={session:'first-workflow',links:{1:{origin_id:8,origin_slot:0}},getNodeById:id=>id===7?node:upstream,change(){}};node.inputs[0].link=1;
-  node.onAdded();const old=mounts[0],ticket=old.nativeDocument.beginRequest('prior-owner');assert.equal(old.footer.children.length,1);
+  node.onAdded();const old=mounts[0],ticket=old.nativeDocument.beginRequest('prior-owner');assertPanelActions(old);
   node.properties.llmStylePreview={version:1,mode:'polish',model:'qwen',instruction:'keep refs'};
   node.properties.llmStylePreview.ioResult={version:1,requestId:'saved-two-rows',complete:true,provider:'qwen',signature:slotSignature(node),rows:rows.map(row=>({...row,result:row.text+' result'}))};
   node.onConfigure();const restored=node.__llmStylePanel;assert.notEqual(restored,old);assert.equal(old.nativeDocument.canApply(ticket),false);assert.equal(node.widgets.filter(widget=>widget.name==='llm_style_preview').length,1);
-  assert.deepEqual(restored.footer.children,[restored.run]);assert.equal(node.properties.llmStylePreview.appliedIO,undefined);assert.equal(historySteps,0);
+  assertPanelActions(restored);assert.equal(node.properties.llmStylePreview.appliedIO,undefined);assert.equal(historySteps,0);
   node.graph.session='second-workflow';rows[1].text='changed';node.onConfigure();assert.equal(restored.nativeDocument.isCurrent(),false);
 
 });
@@ -137,7 +145,7 @@ test('actual LLM panel mounts the imported fixture with nested proxies without a
   a.value.ioResult={version:1,requestId:'saved-result',signature:slotSignature(node),provider:'qwen',complete:true,rows:[{id:'stable-row',result:'已保存建议',future:{preserve:[null,3]}}]};
   const release=bindIOPanel({node,nativeDocument:a.doc,...elements});t.after(release);
   assert.equal(a.steps,0,'mounting preserves the native load without an edit');
-  assert.deepEqual(elements.footer.children,[elements.run]);
+  assertPanelActions(elements);
   assert.equal(a.value.appliedIO,undefined);
   assert.deepEqual(a.value.ioResult.rows[0].future,{preserve:[null,3]});
   assert.deepEqual(a.value.future,{ids:['asset-A','reference-A'],nested:{opaque:true}});

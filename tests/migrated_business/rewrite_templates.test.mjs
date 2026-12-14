@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {REWRITE_TEMPLATES,chooseRewriteTemplate,rewriteOptions,rewriteTemplateId} from '../../frontend/src/features/prompt/rewrite_templates.js';
+import {bindBusinessAuth} from '../../frontend/src/contracts/business.js';
+import {tableRewriteInput} from '../../frontend/src/features/prompt/table_rewrite.js';
 import {processingInstruction} from '../../frontend/src/features/prompt/text_templates.js';
 import {slotSignature} from '../../frontend/src/features/prompt/llm_slot_model.mjs';
 import {optimizeRow} from '../../frontend/src/features/prompt/llm_local_provider.mjs';
@@ -31,4 +33,43 @@ test('new requests carry frozen options, preserve review metadata and reject mis
  assert.deepEqual(result.review.added_details,['Soft light']);
  await assert.rejects(optimizeRow({text:'女孩说“你好”'},'polish','',{model:'qwen3.8-27b-w4a8',purpose:'video-minimax',rewrite,fetcher}),/未完整保留对白/);
  assert.equal(calls,2);
+});
+
+test('cloud image expansion and table estimates share task-specific rules without editing linked or manual requirements',async t=>{
+ t.after(bindBusinessAuth(async()=>({headers:{Authorization:'Bearer synthetic'}})));
+ const calls=[];
+ const sourceScope={operation:'standalone-optimization',rowIndex:0};
+ const fetcher=async(url,options)=>{
+  assert.equal(url,'/daelab/prompt-optimization/polish');
+  assert.equal(options.headers.Authorization,'Bearer synthetic');
+  const body=JSON.parse(options.body);calls.push(body);
+  assert.equal(body.model,'gpt-6-luna');
+  assert.deepEqual(body.sourceScope,sourceScope);
+  return Response.json({state:'succeeded',source:sourceScope,inputFingerprint:'a'.repeat(64),requestId:body.requestId,result:'模拟正文',
+   receipt:{kind:'text',text:'模拟正文',metadata:{rewrite:{version:1,added_details:[],warnings:[]}}}});
+ };
+ for(const task of ['text2image','image-edit']){
+  const state=Object.freeze({purpose:'image',rewriteStrength:'expand',rewriteTask:task,instruction:'保留背景'});
+  const linked=task==='image-edit'?'只改花瓶颜色':undefined;
+  const extra=processingInstruction(state,linked);
+  const request=async(instruction,rewrite)=>optimizeRow({text:'桌上的花瓶'},'polish',instruction,{model:'gpt-6-luna',purpose:'image',sourceScope,rewrite,fetcher});
+  await request(extra,rewriteOptions(state));
+  const body=calls.at(-1);
+  assert.deepEqual(body.rewrite,rewriteOptions(state));
+  const [rule,user]=body.instruction.split('\n');
+  assert.match(rule,/限制优先.*至少补充一条具体可见.*只有引用/);
+  assert.match(rule,task==='image-edit'?/修改边界.*不得扩大修改范围/:/受光方向/);
+  assert.equal(user,linked??state.instruction);
+  assert.equal(processingInstruction(state,linked),user);
+  const table=tableRewriteInput([],{template:'qwen-expand',task},extra);
+  assert.equal(table.purpose,'image');
+  assert.ok(table.requirements.endsWith(body.instruction));
+  assert.ok(!tableRewriteInput([],{template:'qwen-faithful',task},extra).requirements.includes(rule));
+  await request(extra,{...rewriteOptions(state),strength:'faithful'});
+  assert.equal(calls.at(-1).instruction,extra);
+  const full='字'.repeat(4000);
+  await request(full,rewriteOptions(state));
+  assert.equal(calls.at(-1).instruction,full);
+ }
+ assert.equal(calls.length,6);
 });

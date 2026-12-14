@@ -99,11 +99,13 @@ function register(){
             destination(){
                 const group=connectedOutputNode(node,GROUP_TYPE);
                 const text=connectedOutputNode(node,'DAELAB.TextInput');
-                if(group&&!group.properties.locked&&(this.type===GROUP_TYPE||String(node.properties.textOutputTarget)===String(group.id)))return group;
+                // A connected empty group is a pending destination. Its members belong to one submission.
+                if(group&&!group.properties.locked&&group.properties.members?.length===0&&
+                    (this.type===GROUP_TYPE||String(node.properties.textOutputTarget)===String(group.id)))return group;
                 if(this.type!=='DAELAB.TextInput')return null;
                 return text?.properties.textOutputPending||text?.inputs?.some(i=>i.name==='text'&&i.link!=null)&&!node.properties.llmStylePreview?.appliedIO?text:null;
             },
-            existing(){const target=this.destination();return target?.properties.textOutputPending?target:null;},
+            existing(){const target=this.destination();return target?.type===GROUP_TYPE||target?.properties.textOutputPending?target:null;},
             bind(target,manual=true){
                 const previous=node.properties.llmStylePreview?.appliedIO;
                 if(previous?.complete){

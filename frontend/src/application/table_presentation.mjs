@@ -116,7 +116,7 @@ export function installContentPresentation({root,editor,getTable,notify,editProm
         }else if(selected.kind==='column'){
             let optimize=null;
             if(isTextColumn(getTable(),field())&&editor.openPromptOptimization){
-                const menuEditor={openPromptOptimization:target=>editor.openPromptOptimization({...target,anchor:columnAnchor||target.anchor})};
+                const menuEditor={openPromptOptimization:target=>{closeMenu();editor.openPromptOptimization({...target,anchor:columnAnchor||target.anchor});}};
                 optimizationEntry=createPromptOptimizationEntry({editor:menuEditor,target:{scope:'column',fieldId:selected.field},menu:true});optimize=optimizationEntry.element;
             }
             addGroup(groups,
@@ -133,7 +133,7 @@ export function installContentPresentation({root,editor,getTable,notify,editProm
             const region=editor.selection().flat(),many=region.length>1;
             let optimize=null;
             if(isTextColumn(getTable(),f)&&editor.openPromptOptimization&&!many){
-                const menuEditor={openPromptOptimization:target=>editor.openPromptOptimization({...target,anchor:findCell()||target.anchor})};
+                const menuEditor={openPromptOptimization:target=>{closeMenu();editor.openPromptOptimization({...target,anchor:findCell()||target.anchor});}};
                 optimizationEntry=createPromptOptimizationEntry({editor:menuEditor,target:{scope:'cell',fieldId:selected.field,recordId:selected.record},menu:true});optimize=optimizationEntry.element;
             }
             addGroup(groups,
