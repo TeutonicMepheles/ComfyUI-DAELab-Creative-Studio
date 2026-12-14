@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "1d8a36cd0cd3315fcefd72a7895648f612f5741abf8534fd9e2b1464642fc3f6",
+  "sourceFingerprint": "94650769ec81af4177f0c6f9e243870ac37c30c10f726b4e4868825506222427",
   "files": [
     {
       "path": "AGENTS.md",
@@ -660,7 +660,7 @@
     },
     {
       "path": "features/prompt/README.md",
-      "sha256": "076668f58dec1c55f2d8e13e10b3ff54edce7121e04cfe1a66722a0b8f78153e"
+      "sha256": "2c4792664a2f081393b69588480b3f3982a63c727b369ad900d62ef02adb1fea"
     },
     {
       "path": "features/prompt/llm_io_model.mjs",
@@ -704,11 +704,11 @@
     },
     {
       "path": "features/prompt/prompt_optimization_composer.css",
-      "sha256": "dfeba1e5a231a29d6447441b3f8cde3f2e2e48368553b96ad981ae17a6a49432"
+      "sha256": "8528d49b1521b32ca119d97302e7baf982c0e2709997b866696c31262172bc41"
     },
     {
       "path": "features/prompt/prompt_optimization_composer.mjs",
-      "sha256": "d70ee504182bda76d39b8ea6df1768bee9a7eb7858180425ebb01dc98d3bd0f0"
+      "sha256": "fc0f44e1787d925123a7264bbff4c8b0154a86b400bb9f418e17064617680661"
     },
     {
       "path": "features/prompt/prompt_optimization_context_copy.mjs",
@@ -716,7 +716,7 @@
     },
     {
       "path": "features/prompt/prompt_optimization_controller.mjs",
-      "sha256": "b5981296e0990476752336e325b2a9ff0dd0d91b68f71f657ff834664e50a14f"
+      "sha256": "4eb56ccaef49949c9663b636403d8f17190261d97de7c0a8ac745def73e2bad8"
     },
     {
       "path": "features/prompt/prompt_optimization_model.mjs",
@@ -752,7 +752,7 @@
     },
     {
       "path": "features/prompt/table_prompt_settings.mjs",
-      "sha256": "68357ea6d34dd16b81a4529e04ae91158163447e2201d1105de54b22a6c82b11"
+      "sha256": "abf8e5989337b80fb03f393e840eb15aa8fb146459683c055df9154ee14312ce"
     },
     {
       "path": "features/prompt/table_prompt_source.mjs",
@@ -1228,7 +1228,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "4c8972c765fecb9ef056efc6aaf32267aa271072346d5d9258be7101c9f8e534"
+      "sha256": "83aa4fc1c7805206fee255d70e4d3777e99e2688aa07ba685d78e1aec72fb567"
     },
     {
       "path": "integrations/comfyui/media_exports.js",

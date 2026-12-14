@@ -223,7 +223,7 @@ export function attachPromptOptimization({node,graph,editor,getTable,identity,fe
    return anchor;
   };
   const initial=resolveAnchor();if(!initial)return;
-  popover=createSettingsPopover(initial,'优化'+field.name,()=>{clearInterval(visibilityTimer);visibilityTimer=null;view?.destroy();view=null;popover=null;},{placement:'above',onEscape:()=>view?.closeNested?.(),resolveAnchor});
+  popover=createSettingsPopover(initial,'优化'+field.name,()=>{clearInterval(visibilityTimer);visibilityTimer=null;view?.destroy();view=null;popover=null;},{placement:'prefer-above',onEscape:()=>view?.closeNested?.(),resolveAnchor});
   visibilityTimer=setInterval(()=>{if(dead||node.graph!==graph||!isActive()){closeView();for(const c of controllers.values())c.pause();}else popover?.reposition();},200);
   if(field.readonly){const source=describeTableSource(node,getTable(),field.id);view=createOptimizationSourceView({container:popover.root,source,onLocate:()=>{closeView();focusTableSource(node,source);}});return;}
   const controller=obtain(target);controller.observe();view=createOptimizationComposer({controller,container:popover.root,fieldName:field.name});

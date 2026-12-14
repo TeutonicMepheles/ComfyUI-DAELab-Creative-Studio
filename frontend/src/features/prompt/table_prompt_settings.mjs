@@ -486,7 +486,15 @@ export function createSettingsPopover(anchor,title,onClose,{placement='below',on
  const place=event=>{if(event?.type==='scroll'&&root.contains(event.target))return;const current=currentAnchor();if(!current)return;const r=current.getBoundingClientRect(),bar=settingsBar?.getBoundingClientRect(),scale=bar&&settingsBar.offsetHeight?bar.height/settingsBar.offsetHeight:current.offsetWidth?r.width/current.offsetWidth:1,modelMenu=root.classList.contains('generation-model-popover'),triggerIcon=modelMenu?current.querySelector('.dae-table-icon'):null,optionIcon=modelMenu?root.querySelector('.generation-model-icon'):null;
   root.style.transformOrigin='top left';root.style.transform=`scale(${scale})`;root.style.maxWidth=Math.max(0,(innerWidth-16)/scale)+'px';
   if(modelMenu){const style=getComputedStyle(current);root.style.setProperty('--generation-model-font-size',parseFloat(style.fontSize)+'px');root.style.setProperty('--generation-model-weight',style.fontWeight);root.style.setProperty('--generation-model-scale','1');root.style.setProperty('--generation-model-gap',(parseFloat(style.columnGap)||7)+'px');const badge=current.querySelector('.generation-model-source');if(badge)root.style.setProperty('--generation-model-badge-font-size',parseFloat(getComputedStyle(badge).fontSize)+'px');root.style.setProperty('--generation-model-icon-size',(triggerIcon?.offsetWidth||18)+'px');}
-  if(placement==='above'){
+  if(placement==='prefer-above'&&scale>0){
+   root.style.maxHeight=Math.max(0,innerHeight-16)/scale+'px';
+   const width=root.offsetWidth*scale,height=root.offsetHeight*scale;
+   const above=abovePopoverLayout(r,{width:innerWidth,height:innerHeight},{width,height});
+   const below=innerHeight-r.bottom-16;
+   const top=height<=above.maxHeight||above.maxHeight>=below?r.top-height-8:r.bottom+8;
+   root.style.left=above.left+'px';
+   root.style.top=Math.max(8,Math.min(top,innerHeight-height-8))+'px';
+  }else if(placement==='above'){
    const position={left:r.left,top:r.top};
    if(bar&&scale){offsetInBar??=(r.left-bar.left)/scale;position.left=bar.left+offsetInBar*scale;}
    const alignment=triggerIcon&&optionIcon?{anchorCenter:triggerIcon.getBoundingClientRect().left+triggerIcon.getBoundingClientRect().width/2,iconOffset:optionIcon.getBoundingClientRect().left+optionIcon.getBoundingClientRect().width/2-root.getBoundingClientRect().left}:undefined;

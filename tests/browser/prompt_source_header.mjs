@@ -21,6 +21,25 @@ try{
  // Each actual table owns exactly one button per editable text column.
  const tables=page.locator('.dae-table').filter({has:page.locator('.table-prompt-toggle')});assert.equal(await tables.count(),2);
  async function read(){return page.evaluate(async()=>{const {app}=await import('/scripts/app.js');return app.graph._nodes.filter(n=>n.type==='DAELAB.Table').map(n=>{const w=n.widgets.find(w=>w.name==='table_data');return JSON.parse(w.serializeValue?w.serializeValue():w.value)})})}
+ async function checkOptimization(index,cell){
+  const anchor=tables.nth(index).locator(cell?'td[data-field=p]':'th[data-column=p]').first();
+  await anchor.click({button:'right'});
+  await page.locator('.prompt-opt-entry:visible button').first().click();
+  const box=page.locator('.opt-composer:visible');
+  await box.locator('textarea.opt-requirements:visible').focus();
+  await page.waitForTimeout(300);
+  assert.ok(await box.evaluate(e=>{
+   const r=e.getBoundingClientRect();
+   return e.contains(document.activeElement)&&e.scrollWidth<=e.clientWidth&&r.top>=0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth;
+  }));
+  await box.locator('.opt-model').click();
+  await box.locator('.opt-model-menu').waitFor();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await box.waitFor({state:'hidden'});
+ }
+ await checkOptimization(0,false);
+ await checkOptimization(1,true);
  const initial=await read();assert.deepEqual(initial.map(t=>t.meta.generationInput.promptFieldId),['p','p']);
  async function noPopup(){assert.equal(await page.locator('.generation-column-settings').count(),0);assert.equal(await page.getByText('整列模型配置',{exact:true}).count(),0)}
  const click=async(index,id)=>{const control=tables.nth(index).locator(`.table-prompt-toggle[data-field-id="${id}"]`);await control.evaluate(el=>{const root=el.closest('.dae-creative');if(root){const r=el.getBoundingClientRect(),b=root.getBoundingClientRect();root.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaX:(r.left+r.right-b.left-b.right)/2,deltaY:(r.top+r.bottom-b.top-b.bottom)/2,clientX:b.left+20,clientY:b.top+20}));}});await control.click();};
@@ -32,7 +51,7 @@ try{
  const saved=await page.evaluate(async()=>{const {app}=await import('/scripts/app.js');return app.graph.serialize()});await page.reload();await page.waitForTimeout(1400);await page.evaluate(async saved=>{const {app}=await import('/scripts/app.js');await app.loadGraphData(saved)},saved);await page.waitForTimeout(500);assert.deepEqual(await read(),current);await click(0,'n');await noPopup();
  await page.locator('[data-testid="view-mode-toggle"] button[aria-haspopup="menu"]').click();await page.getByRole('menuitem',{name:'切换到创作画布',exact:true}).click();await page.waitForTimeout(400);
  const geometry=[];
- for(const [width,height] of [[1700,1100],[1000,800]]){await page.setViewportSize({width,height});for(const zoom of [.5,1,1.5]){await page.locator('.dae-creative:visible').evaluate((el,zoom)=>{const current=parseInt(el.querySelector('.dae-creative-zoom').textContent.match(/(\d+)%/)[1])/100;el.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,ctrlKey:true,deltaY:-Math.log(zoom/current)*1000,clientX:400,clientY:300}))},zoom);await page.waitForTimeout(100);await click(0,'n');await noPopup();const result=await tables.nth(0).locator('.table-prompt-toggle[data-field-id="n"]').evaluate(el=>({focused:document.activeElement===el,width:el.getBoundingClientRect().width,disabled:el.disabled,label:el.getAttribute('aria-label')}));assert.ok(result.focused);assert.ok(result.width>0);assert.ok(!result.disabled);assert.match(result.label,/已设为提示词/);geometry.push({width,height,zoom,result})}}
+ for(const [width,height] of [[1700,1100],[1000,800]]){await page.setViewportSize({width,height});for(const zoom of [.5,1,1.5]){await page.locator('.dae-creative:visible').evaluate((el,zoom)=>{const current=parseInt(el.querySelector('.dae-creative-zoom').textContent.match(/(\d+)%/)[1])/100;el.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,ctrlKey:true,deltaY:-Math.log(zoom/current)*1000,clientX:400,clientY:300}))},zoom);await page.waitForTimeout(100);await click(0,'n');await noPopup();const result=await tables.nth(0).locator('.table-prompt-toggle[data-field-id="n"]').evaluate(el=>({focused:document.activeElement===el,width:el.getBoundingClientRect().width,disabled:el.disabled,label:el.getAttribute('aria-label')}));assert.ok(result.focused);assert.ok(result.width>0);assert.ok(!result.disabled);assert.match(result.label,/已设为提示词/);geometry.push({width,height,zoom,result});await checkOptimization(0,zoom===.5)}}
  await page.setViewportSize({width:1700,height:1100});await page.locator('.dae-creative:visible .dae-creative-zoom button').filter({hasText:'适应'}).click();await page.screenshot({path:`.local/${port}-prompt-header-${candidate?'candidate':'actual'}.png`});
  await page.evaluate(async()=>{const {app}=await import('/scripts/app.js');app.graph._nodes.filter(n=>n.type==='DAELAB.Table')[0].mode=4});await page.waitForTimeout(600);assert.equal(await tables.nth(0).isVisible(),false);assert.equal(await tables.nth(1).isVisible(),true);await page.evaluate(async()=>{const {app}=await import('/scripts/app.js');app.graph._nodes.filter(n=>n.type==='DAELAB.Table')[0].mode=0});await page.waitForTimeout(600);assert.equal(await tables.nth(0).isVisible(),true);
  assert.deepEqual(errors,[]);assert.deepEqual(submissions,[]);await writeFile(`.local/${port}-prompt-header-${candidate?'candidate':'actual'}.json`,JSON.stringify({errors,submissions,geometry,initial,after:await read()},null,2));console.log('PASS',port,candidate?'candidate':'actual','selected no-op, designate only, no popup/event handler, configs preserved, independent tables, save/reload, zoom, focus, modes');

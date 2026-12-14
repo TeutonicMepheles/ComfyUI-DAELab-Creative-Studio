@@ -1,6 +1,7 @@
 import {createTableButton as button,tableIcon} from '../../ui/table_controls.mjs';
 import {optimizationProvider,DEFAULT_REQUIREMENTS} from './prompt_optimization_model.mjs';
 import {optimizationSummary} from './prompt_optimization_summary.mjs';
+import {modelSourceBadge,modelSourceKind} from '../models/source_badge.js';
 import {getModelCatalog} from '../models/model_catalog.mjs';
 
 const el=(tag,parent,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;parent?.append(e);return e;};
@@ -61,7 +62,7 @@ export function createOptimizationComposer({controller,container,fieldName}){
  const message=el('p',view,'','opt-message');message.setAttribute('role','status');message.setAttribute('aria-live','polite');
  const footer=el('footer',view,undefined,'opt-footer'),modelControls=el('div',footer,undefined,'opt-model-controls'),modelArea=el('div',modelControls,undefined,'opt-model-area');
  const model=button('选择优化模型',()=>{menu.hidden=!menu.hidden;model.setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden)menu.querySelector('[aria-selected="true"]')?.focus();});model.classList.add('opt-model');model.setAttribute('aria-haspopup','listbox');model.setAttribute('aria-expanded','false');
- model.setAttribute('aria-label','选择优化模型');model.title='选择优化模型';model.replaceChildren();el('span',model,undefined,'opt-logo');const modelName=el('span',model);el('span',model,'↓','opt-down');modelArea.append(model);
+ model.setAttribute('aria-label','选择优化模型');model.title='选择优化模型';model.replaceChildren();el('span',model,undefined,'opt-logo');const modelName=el('span',model),sourceBadge=el('span',model,'','opt-model-source');modelArea.append(model);
  const menu=el('div',modelArea,undefined,'opt-model-menu');menu.hidden=true;menu.setAttribute('role','listbox');menu.setAttribute('aria-label','优化模型');el('span',menu,'模型','opt-muted');
  const modelCatalog=getModelCatalog();let modelButtons=[],modelMenuSignature='';
  function optimizationModels(){return modelCatalog.snapshot({family:'optimization'}).filter(model=>!['qwen-image-2.1-pe','qwen3.8-27b-w4a8'].includes(model.id)).map(item=>({...item,logo:item.provider==='comfy'?'openai':item.provider}));}
@@ -77,7 +78,9 @@ export function createOptimizationComposer({controller,container,fieldName}){
  const outside=e=>{if(!menu.contains(e.target)&&!model.contains(e.target)){menu.hidden=true;model.setAttribute('aria-expanded','false');}};view.addEventListener('pointerdown',outside);
  const actions=el('div',footer,undefined,'opt-actions');
  async function run(action){if(acting||composing)return;acting=true;localError='';render(state);try{await action();}catch(error){localError=error.message||String(error);}finally{acting=false;clearTimeout(settleTimer);settleTimer=setTimeout(()=>alive&&render(controller.getState()),0);}}
- const start=icon('开始改写','play-line',()=>run(async()=>{clearTimeout(estimateTimer);if(state.permissions.canContinue){await controller.continue();return;}if(!state.permissions.canSubmit)await controller.estimate();if(controller.getState().permissions.canSubmit)await controller.submit({acknowledgeUnknown:ack.checked});}),true);
+ const start=icon('开始改写','sparkling-line',()=>run(async()=>{clearTimeout(estimateTimer);if(state.permissions.canContinue){await controller.continue();return;}if(!state.permissions.canSubmit)await controller.estimate();if(controller.getState().permissions.canSubmit)await controller.submit({acknowledgeUnknown:ack.checked});}),true);
+ start.classList.add('opt-start');
+ const startLabel=el('span',start,'优化');
  const stop=button('停止剩余行',()=>run(()=>controller.stop()),true);stop.replaceChildren();stop.title='停止剩余行';stop.setAttribute('aria-label','停止剩余行');stop.classList.add('opt-icon','opt-stop');el('span',stop);
  const regenerate=icon('重新生成','restart-line',()=>run(async()=>{clearTimeout(estimateTimer);await controller.retry({acknowledgeUnknown:ack.checked});if(controller.getState().permissions.canSubmit)await controller.submit({acknowledgeUnknown:ack.checked});}));
  const apply=button('应用结果',()=>run(()=>controller.applyAll()),true);tableIcon(apply,'check-line','应用结果');const applyLabel=el('span',apply,'应用结果');apply.classList.add('opt-apply');
@@ -101,7 +104,11 @@ export function createOptimizationComposer({controller,container,fieldName}){
   if(result&&!state.busy)title.textContent=preview.hidden?'改写要求':state.draftActive?'上次改写结果':'改写结果';
   scope.textContent=`${fieldName} · ${s.total} ${state.scope==='cell'?'格':'行'}`;
   if(!composing&&document.activeElement!==requirements)requirements.value=state.requirements||'';
-  requirements.disabled=locked&&!composing;model.disabled=locked;modelName.textContent=selected?.label||'未识别模型';model.title=selected?`选择优化模型：${selected.label}`:'当前模型不在宿主目录中';logo(model,selected?.logo||'qwen');
+  requirements.disabled=locked&&!composing;model.disabled=locked;modelName.textContent=selected?.label.replace(/（(?:本地|Comfy)）$/,'')||'未识别模型';
+  sourceBadge.hidden=!selected;
+  sourceBadge.dataset.source=modelSourceKind(selected);
+  sourceBadge.textContent=selected?.provider==='comfy'?'Comfy':modelSourceBadge(selected);
+  model.title=selected?`选择优化模型：${selected.label}`:'当前模型不在宿主目录中';logo(model,selected?.logo||'qwen');
   for(const {b,item} of modelButtons){b.setAttribute('aria-selected',String(state.model===item.id));b.disabled=locked||item.status==='unavailable';b.dataset.modelStatus=item.status;b.setAttribute('aria-label',item.status==='checking'?`正在检测此模型：${item.label}`:item.status==='unavailable'?`不可用：${item.label}`:item.label);}
   const applicationDetail=[[s.applied,'已应用'],[s.reverted,'已撤销']].filter(([n])=>n).map(([n,label])=>`${label} ${n} 行`).join(' · ');
   progressArea.hidden=!hasBatch;progressText.textContent=`${s.completed} / ${s.total} 行已完成`;progressDetail.textContent=waiting?`${s.percent}%`:applicationDetail||'尚未应用';bar.style.width=s.percent+'%';progress.setAttribute('aria-valuenow',String(s.percent));progress.setAttribute('aria-valuetext',`${s.completed} 行完成，${s.failed} 行失败，${s.skipped} 行跳过`);
@@ -111,7 +118,7 @@ export function createOptimizationComposer({controller,container,fieldName}){
   const reason=localError||state.error||state.inactiveReason||state.quote?.reason;
   message.textContent=reason||(s.reverted?'本次应用已撤销，可使用重做恢复结果。':(!hasBatch||state.draftActive)&&state.provider!=='deepseek'?optimizationCostSummary(state):'');message.hidden=!message.textContent;message.dataset.error=String(Boolean(reason));
   stop.hidden=!p.canStop;stop.disabled=acting||state.busy;start.hidden=Boolean(p.canStop)||hasBatch&&!p.canContinue;regenerate.hidden=!hasBatch||Boolean(p.canStop)||Boolean(p.canContinue);apply.hidden=!hasBatch||waiting||s.inflight>0||Boolean(result&&preview.hidden);
-  start.title=p.canContinue?(state.continuationReady?'继续剩余行':'核对继续任务'):'开始改写';start.setAttribute('aria-label',start.title);
+  start.title=p.canContinue?(state.continuationReady?'继续剩余行':'核对继续任务'):'开始改写';start.setAttribute('aria-label',start.title);startLabel.textContent=p.canContinue?'继续':'优化';
   start.disabled=acting||state.busy||composing||Boolean(state.inactiveReason)||legacy||unknown&&!ack.checked||(!p.canSubmit&&!p.canEstimate&&!p.canContinue);
   regenerate.disabled=acting||state.busy||composing||locked||legacy||unknown&&!ack.checked;apply.disabled=preview.hidden||acting||state.busy||s.inflight>0||s.pending>0&&!state.paused||!p.canApplyAll;applyLabel.textContent=s.valid?`应用 ${s.valid} 行`:applicationDetail||'应用结果';
   fence.hidden=!p.canFence;fence.disabled=acting||state.busy||composing;
