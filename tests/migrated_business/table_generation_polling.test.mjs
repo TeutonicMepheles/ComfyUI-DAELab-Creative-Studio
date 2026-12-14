@@ -78,3 +78,22 @@ test('a lost restart acknowledgement keeps the successor and prevents a second r
  assert.equal(current.requestId,calls[0].body.jobs[0].newRequestId);assert.equal(current.phase,'needs_recovery');assert.equal(current.needsOriginalFence,false);assert.deepEqual(current.history.map(r=>r.requestId),['original']);
  await tasks.restartOriginal('g','r',old);assert.equal(calls.length,1);assert.match(notes.at(-1),/后续请求/);
 });
+
+test('a new request missing during registration stays checking until the original appears',async t=>{
+ const stable={documentId:'doc',tableId:'table',nodeId:'node'},inputDigest='a'.repeat(64);
+ const source={...stable,recordId:'r',fieldId:'g',createdAt:Date.now()-77000,inputDigest};
+ const ref={requestId:'original',source,inputDigest,model:'local'};
+ const table={fields:[{id:'g',presentation:'generation',readonly:true}],meta:{},records:[{id:'r',values:{},meta:{studioGenerationRefs:{g:[ref]}}}]};
+ let found=false;const calls=[];
+ t.after(bindBusinessService('generation',{request:async action=>{
+  calls.push(action);
+  return found?{ok:true,json:async()=>({jobs:[{requestId:'original',source,inputFingerprint:inputDigest,version:1,state:'running',phase:'running'}]})}:{ok:false,status:404,json:async()=>({code:'record_not_found'})};
+ }}));
+ const tasks=attachGenerationTasks({getTable:()=>table,editor:{taskIdentity:stable,nativeDocument:{},root:{querySelectorAll:()=>[]}},notify(){}});
+ t.after(()=>tasks.destroy());
+ const check=()=>tasks.generate('g','r',true),state=()=>tasks.stateFor(table.records[0],'g');
+ await check();assert.equal(state().phase,'checking');assert.equal(state().needsOriginalFence,false);
+ t.mock.method(Date,'now',()=>source.createdAt+137000);await check();assert.equal(state().needsOriginalFence,true);
+ found=true;await check();assert.equal(state().phase,'running');assert.equal(state().needsOriginalFence,false);
+ assert.deepEqual(calls,['status','status','status','recover']);
+});

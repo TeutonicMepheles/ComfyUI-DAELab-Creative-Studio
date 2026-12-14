@@ -208,7 +208,6 @@ export function createOptimizationController({getTable,identity,revisions,persis
   if(providerLocked())return false;
   releasePrepared();continuationQuoteId=null;
   state.rewrite=choice;
-  for(const item of items.values())if(!item.applied&&item.suggestion?.status==='valid')item.suggestion={...item.suggestion,status:'stale'};
   return controller.setRequirements(state.requirements);
  },setRequirements(text){if(providerLocked())return false;state.draftActive=true;state.requirements=text;onPreferences({rewrite:state.rewrite,model:state.model,requirements:text});state.quote=null;epoch++;update();return true;},setModel,refreshModels:()=>loadCapabilities(true),
  setProvider(provider){

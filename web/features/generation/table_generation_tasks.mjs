@@ -99,13 +99,26 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
    notify(session.canReplace(ref.requestId)?'原请求已封存且不会执行；再次选择重新生成将创建新请求':'原任务已有提交事实，不能作为未提交请求封存；请查询原任务');
   }catch(error){if(alive&&captured===epoch)notify(error.message);}finally{submitting=false;if(alive)decorate();}
  }
+ // A restored workflow can expose its references before submit finishes preflight.
+ function recordMissing(ref){
+  const id=ref.requestId,age=Date.now()-ref.source.createdAt;
+  if(live.has(id))return '已收到任务记录，正在更新状态';
+  if(age>=0&&age<120000&&!unconfirmedSubmissions.has(id)){
+   localErrors.delete(id);missingRequests.delete(id);
+   return '正在等待任务登记，将自动查询';
+  }
+  const message='本地尚未查到任务记录，可能仍在预检。将继续查询，确认放弃后可封存。';
+  missingRequests.add(id);localErrors.set(id,message);
+  onReports([{...ref,phase:'needs_recovery',error:message}]);
+  return message;
+ }
  async function generate(fieldId,recordId=null,recover=false,unsubmittedOnly=false,allCurrentRows=false){
   if(!alive||submitting||!canGenerate())return;const captured=epoch;submitting=true;decorate();
   const guards=[];let prepared=[];
   try{
    if(!editor.nativeDocument||!identity())throw new Error('原生编辑会话尚未就绪，未提交');
    if(recover){const refs=getTable().records.filter(row=>!recordId||row.id===recordId).map(row=>reference(row,fieldId)).filter(Boolean);if(!refs.length)throw new Error('旧回执只读；没有新任务账本引用');const existing=[];
-    for(const ref of refs){session.watch(ref);try{ingest(await request('status',{requestIds:[ref.requestId]}));const report=live.get(ref.requestId);if(report?.recovery?.available===false)notify(report.recovery.message||generationErrorText(report.recovery.reason));else existing.push(ref.requestId);}catch(error){if(error.status===404&&error.code==='record_not_found'){missingRequests.add(ref.requestId);localErrors.set(ref.requestId,'暂未查到原请求；可能仍在预检。请继续查询，或明确封存原请求');notify('暂未查到原请求，尚不能重新生成；可明确封存原请求后再创建新请求');}else throw error;}}
+    for(const ref of refs){session.watch(ref);try{ingest(await request('status',{requestIds:[ref.requestId]}));const report=live.get(ref.requestId);if(report?.recovery?.available===false)notify(report.recovery.message||generationErrorText(report.recovery.reason));else existing.push(ref.requestId);}catch(error){if(error.status===404&&error.code==='record_not_found'){notify(recordMissing(ref));}else throw error;}}
     if(existing.length)ingest(await request('recover',{requestIds:existing}));return;}
    if(unsubmittedOnly)await poll(true);
    await prepareGeneration(fieldId,recordId);
@@ -221,10 +234,7 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
    }
    const id=ids[0],ref=allReferences().find(item=>item.requestId===id);
    if(!ref)return;
-   const message='未查到原请求。确认放弃后，可封存原请求再重新生成。';
-   missingRequests.add(id);
-   localErrors.set(id,message);
-   onReports([{...ref,phase:'needs_recovery',error:message}]);
+   recordMissing(ref);
   }
  }
  async function poll(whileSubmitting=false){

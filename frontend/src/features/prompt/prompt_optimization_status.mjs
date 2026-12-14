@@ -2,7 +2,7 @@ import {unexpanded} from './prompt_optimization_summary.mjs';
 // Presentation only: derive progress from observed tasks, never invent model percentages.
 const terminal=new Set(['succeeded','failed','skipped','stopped','unknown']);
 const active=new Set(['submitting','submitted','polling']);
-export function optimizationStatus(state,{now=Date.now(),composing=false,keyDraft=false,unknownAcknowledged=false}={}){
+export function optimizationStatus(state,{now=Date.now(),composing=false,keyDraft=false}={}){
  const rows=state.rows||[],request=state.requestActivity,count=predicate=>rows.filter(predicate).length;
  const total=rows.length,settled=count(r=>terminal.has(r.status)),waiting=count(r=>['queued','preparing'].includes(r.status)&&(!request||r.requestId!==request.requestId));
  const unknown=count(r=>r.status==='unknown'),failed=count(r=>r.status==='failed'||r.suggestionStatus==='invalid'),stale=count(r=>r.suggestionStatus==='stale');
@@ -35,7 +35,6 @@ export function optimizationStatus(state,{now=Date.now(),composing=false,keyDraf
  }
  if(state.inactiveReason)return show('inactive','当前不可提交',state.inactiveReason,'warning');
  if(state.error)return show('error','需要处理',state.error,'warning');
- if((state.unknownRequests?.length||unknown)&&!unknownAcknowledged)return show('acknowledge','请确认未知请求的费用风险','查看全部历史未知请求并勾选确认后，再准备新的优化请求。','warning');
  if(composing)return show('composing','正在输入','请先确认输入法候选词，再更新估算。');
  if(keyDraft)return show('key','密钥尚未保存','请点击“保存到本页会话”，使输入的密钥生效。');
  if(state.deepseekKeyRequired)return show('key','请先保存密钥','填写 DeepSeek API 密钥并保存到本页会话，然后更新估算。');
