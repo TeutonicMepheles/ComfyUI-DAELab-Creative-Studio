@@ -51,18 +51,46 @@ export function createAssetLibrary(root,{onCreate,onAdd}){
     const previewAdd=action('加入画布','file-copy-line',()=>addSelected());previewAdd.dataset.primary='true';dialog.append(previewHeader,previewBody,previewNotice,previewAdd);
     root.append(dock,drawer,dialog);root.dataset.assetLibrary='true';
     function say(text){notice.textContent=text;notice.hidden=!text;if(dialog.open)previewNotice.textContent=text;}
+    function loadThumbnail(video){
+        video.onloadedmetadata=()=>{
+            if(video.paused&&video.currentTime===0&&Number.isFinite(video.duration)&&video.duration>0)
+                video.currentTime=Math.min(.1,video.duration/2);
+        };
+        video.preload='metadata';
+        video.src=video.dataset.thumbnailSrc;
+        delete video.dataset.thumbnailSrc;
+    }
+    const thumbnails=typeof IntersectionObserver==='function'?new IntersectionObserver(records=>{
+        for(const {target,isIntersecting} of records){
+            if(!alive||!open||!isIntersecting||!target.dataset.thumbnailSrc)continue;
+            thumbnails.unobserve(target);
+            loadThumbnail(target);
+        }
+    }):null;
+    function releaseThumbnails(){
+        thumbnails?.disconnect();
+        grid.querySelectorAll('video').forEach(video=>{
+            delete video.dataset.thumbnailSrc;
+            video.onloadedmetadata=null;
+            video.pause();video.removeAttribute('src');video.load();
+        });
+    }
     function media(entry,large=false){
         if(entry.kind==='text'){const text=el(large?'pre':'div','dae-library-text',entry.text);return text;}
         const node=el(entry.kind==='video'?'video':'img');node.draggable=false;
         if(entry.kind==='video'){node.preload=large?'metadata':'none';node.playsInline=true;node.muted=!large;node.controls=large;}else{node.alt=entry.name;node.loading=large?'eager':'lazy';}
-        node.src=assetURL(entry.asset);
+        if(entry.kind==='video'&&!large){
+            node.dataset.thumbnailSrc=assetURL(entry.asset);
+            if(thumbnails)thumbnails.observe(node);
+            else loadThumbnail(node);
+        }else node.src=assetURL(entry.asset);
         node.addEventListener('error',()=>{if(!alive||!node.isConnected)return;node.parentElement?.classList.add('dae-library-unavailable');const message=el('span','dae-library-media-error','文件失效或格式不可预览');node.replaceWith(message);if(large)say('无法预览；请检查原素材文件是否仍存在。');},{once:true});return node;
     }
     function selection(){const entry=entries.find(e=>e.id===selected);preview.disabled=add.disabled=!entry;previewAdd.disabled=!entry;summary.textContent=entry?entry.name:'收藏保存在当前 ComfyUI 服务 · 引用本地文件';summary.title=summary.textContent;for(const b of grid.querySelectorAll('[data-asset-id]'))b.setAttribute('aria-pressed',String(b.dataset.assetId===selected));}
     function render(){
         if(!alive||!open)return;
         const focused=document.activeElement,focusId=focused?.dataset?.assetId||focused?.dataset?.removeId,focusRemove=!!focused?.dataset?.removeId,scroll=grid.scrollTop;
-        grid.querySelectorAll('video').forEach(v=>{v.pause();v.removeAttribute('src');v.load();});tilesBindings.splice(0).forEach(release=>release());grid.replaceChildren();
+        releaseThumbnails();tilesBindings.splice(0).forEach(release=>release());grid.replaceChildren();
         const list=folders.folderId==='root'?entries:[];
         if(!list.some(e=>e.id===selected))selected=list[0]?.id||null;
         for(const entry of list){
@@ -105,7 +133,7 @@ export function createAssetLibrary(root,{onCreate,onAdd}){
             if(alive&&token===epoch)say('已加入画布，可使用 Ctrl+Z 撤销');
         }catch(error){if(alive&&token===epoch&&error.name!=='AbortError')say(error.message);}
     }
-    function setOpen(value){open=value;folders.setActive(open);drawer.hidden=!open;toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-pressed',String(open));root.dataset.libraryOpen=String(open);if(open){void folders.reload();void refresh();search.focus();}else{requests.cancel();++epoch;controller?.abort();closePreview();grid.querySelectorAll('video').forEach(v=>v.pause());}}
+    function setOpen(value){open=value;folders.setActive(open);drawer.hidden=!open;toggle.setAttribute('aria-expanded',String(open));toggle.setAttribute('aria-pressed',String(open));root.dataset.libraryOpen=String(open);if(open){void folders.reload();void refresh();search.focus();}else{requests.cancel();++epoch;controller?.abort();closePreview();releaseThumbnails();}}
     for(const container of [dock,drawer,dialog]){
         for(const type of ['pointerdown','dblclick','contextmenu','wheel','copy','paste'])container.addEventListener(type,e=>e.stopPropagation());
         for(const type of ['dragover','drop'])container.addEventListener(type,e=>{e.preventDefault();e.stopPropagation();});
@@ -115,5 +143,5 @@ export function createAssetLibrary(root,{onCreate,onAdd}){
     const folders=mountAssetFolders({drawer,header,tools,grid,search,notice:say,onNavigate:()=>{query='';offset=0;selected=null;closePreview();void refresh();}});
     bindings.push(()=>folders.destroy());
     const release=subscribeLibrary(()=>{if(open){void folders.reload();void refresh();}});
-    return {dock,drawer,close:()=>setOpen(false),destroy(){alive=false;requests.dispose();++epoch;controller?.abort();closePreview();release();tilesBindings.splice(0).forEach(fn=>fn());bindings.splice(0).forEach(fn=>fn());dock.remove();drawer.remove();dialog.remove();delete root.dataset.assetLibrary;delete root.dataset.libraryOpen;}};
+    return {dock,drawer,close:()=>setOpen(false),destroy(){alive=false;requests.dispose();++epoch;controller?.abort();closePreview();releaseThumbnails();release();tilesBindings.splice(0).forEach(fn=>fn());bindings.splice(0).forEach(fn=>fn());dock.remove();drawer.remove();dialog.remove();delete root.dataset.assetLibrary;delete root.dataset.libraryOpen;}};
 }

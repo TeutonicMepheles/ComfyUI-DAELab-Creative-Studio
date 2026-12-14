@@ -39,6 +39,14 @@ test('two favorite buttons keep snapshots independent and ignore stale/destroyed
   assert.equal(a.button.getAttribute('aria-pressed'),'false');
 });
 test('asset drawers request one page per instance and avoid thousands of video preloaders',async t=>{
+  const old=globalThis.IntersectionObserver,observers=[];
+  globalThis.IntersectionObserver=class{
+    constructor(callback){this.callback=callback;this.targets=new Set();observers.push(this);}
+    observe(video){this.targets.add(video);}
+    unobserve(video){this.targets.delete(video);}
+    disconnect(){this.targets.clear();}
+  };
+  t.after(()=>{if(old)globalThis.IntersectionObserver=old;else delete globalThis.IntersectionObserver;});
   dom(t);const port=memoryPort(),pending=[];
   port.search=query=>{const wait=deferred();pending.push({query,wait});return wait.promise;};
   const release=service.bindAssetLibraryService(port);t.after(release);
@@ -50,8 +58,14 @@ test('asset drawers request one page per instance and avoid thousands of video p
   pending[0].wait.resolve({entries,total:2000,hasMore:true});pending[1].wait.resolve({entries:[],total:0,hasMore:false});await settle();
   assert.equal(roots[0].querySelectorAll('video').length,48);assert.equal(roots[1].querySelectorAll('video').length,0);
   assert.ok(roots[0].querySelectorAll('video').every(video=>video.preload==='none'));
+  const [visible,hidden]=roots[0].querySelectorAll('video');
+  const observer=observers.find(o=>o.targets.has(visible));
+  observer.callback([{target:visible,isIntersecting:true},{target:hidden,isIntersecting:false}]);
+  assert.match(visible.src,/filename=0.mp4/);assert.equal(hidden.src,undefined);
+  Object.assign(visible,{duration:.08,paused:true,currentTime:0});visible.onloadedmetadata();
+  assert.equal(visible.currentTime,.04);assert.equal(visible.muted,true);assert.equal(visible.controls,false);
   const next=roots[0].querySelectorAll('button').find(e=>e.textContent==='下一页');const moving=next.onclick();
-  assert.equal(pending[2].query.offset,48);libraries[0].close();assert.equal(pending[2].query.signal.aborted,true);
+  assert.equal(pending[2].query.offset,48);libraries[0].close();assert.equal(observer.targets.size,0);assert.equal(visible.src,undefined);assert.equal(visible.onloadedmetadata,null);assert.equal(pending[2].query.signal.aborted,true);
   pending[2].wait.resolve({entries:[entries[0]],total:2000,hasMore:true});await moving;
   assert.equal(libraries[0].drawer.hidden,true);assert.equal(libraries[1].drawer.hidden,false);
 });

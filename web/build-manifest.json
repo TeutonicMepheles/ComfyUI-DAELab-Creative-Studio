@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "6d3e0546a835db20bea1fc169329e45a7a1d86c26de280b15de34fff41dac94e",
+  "sourceFingerprint": "a8fbb7205e6d4b5e7a574eb58aed5bac7dcc8a7d8fa5f4a3817067b598bb2fed",
   "files": [
     {
       "path": "AGENTS.md",
@@ -452,7 +452,7 @@
     },
     {
       "path": "features/assets/README.md",
-      "sha256": "10bba5f330a20c1d2ca89f1b7e641ac4037e7af5703264b1ac7f12a975ba0bfa"
+      "sha256": "c07abe08e4046675ab129fd9c3bd4f9ee583516c8c61b4da78df8a2fe92ddabe"
     },
     {
       "path": "features/assets/asset_favorite.mjs",
@@ -468,7 +468,7 @@
     },
     {
       "path": "features/assets/asset_library.mjs",
-      "sha256": "38ef8156a093ed48ba89279a3c392ca6669cb091d5d2528348943b0846f81097"
+      "sha256": "282024e24d59e385d84919e899ab19f740e58008d350ba513b3e6bf2f1fa4a7e"
     },
     {
       "path": "features/assets/asset_library_model.mjs",
@@ -1240,7 +1240,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "b90353af85bea8d0bb5aee8da39ee4a088683f13bbc87681a7e55bf63b307c95"
+      "sha256": "a172ea609c3319e1eb7c78f4468e376de4cd5a7e709cc23e928c8366ff119b58"
     },
     {
       "path": "integrations/comfyui/media_exports.js",

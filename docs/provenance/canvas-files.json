@@ -354,7 +354,7 @@
       "source": "web/asset_library.mjs",
       "destination": "frontend/src/features/assets/asset_library.mjs",
       "sourceSha256": "9562dfc7481576ac6b5546c3eb9b100536dcfe6e4d8dbbfa38745b3588e6230e",
-      "destinationSha256": "38ef8156a093ed48ba89279a3c392ca6669cb091d5d2528348943b0846f81097",
+      "destinationSha256": "282024e24d59e385d84919e899ab19f740e58008d350ba513b3e6bf2f1fa4a7e",
       "changes": [
         "relocate into owner layer; rewrite relative module/style/resource paths",
         "asynchronous per-instance 48-entry server pagination, explicit original-preserving legacy imports and no video thumbnail preload; validate server asset identity before reuse",
