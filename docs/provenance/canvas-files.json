@@ -88,7 +88,7 @@
       "source": "web/creative_canvas_view.mjs",
       "destination": "frontend/src/canvas/creative_canvas_view.mjs",
       "sourceSha256": "6fcbe66fa2842ba0302f32efd2537cd5bca443b8f662a78203cc1529d25c3aa8",
-      "destinationSha256": "f8ddea9db7f77909d31f5bd7789e834b77f02ad951049c38553d268c5db7bcf4",
+      "destinationSha256": "cbe4378b3a5cfd517935ca45016cecd0c8539a35e6a8e3eb64902ca6d9d97ee9",
       "changes": [
         "2026-12-14: Give each batch text result a separate connected group and roll back new outputs on failure.",
         "2026-12-13: Limit drag and viewport updates to changed geometry and group layout.",
