@@ -57,7 +57,7 @@ export function createGenerationOutputs(node, app, history, createNode, ready) {
     function sortGroup(group) {
         if (group?.type !== GROUP || group.properties?.generationOutputOwner !== String(node.id) || group.properties.locked)
             return;
-        // Only legacy multi-row groups need phase sorting. A single task keeps draw order.
+        // Multi-row batches sort by phase. A single task keeps draw order.
         const rows = new Set(group.properties.members.map((id) => graph.getNodeById(id)?.properties?.generationOutput?.source?.recordId));
         if (rows.size <= 1)
             return;
@@ -110,7 +110,7 @@ export function createGenerationOutputs(node, app, history, createNode, ready) {
             });
             if (!fresh.length)
                 return;
-            // Each draw owns its own group, even if other draws have the same record ID.
+            // Each submission consumes at most one empty destination.
             const batch = options.batch || jobs.length > 1 || Number(fresh[0]?.source.groupCount) > 1;
             const used = new Set(prior.map((item) => String(item.properties.generationOutput.groupId)));
             const destination = destinationGroup(batch, used);
@@ -131,29 +131,19 @@ export function createGenerationOutputs(node, app, history, createNode, ready) {
                         assign(target, fresh[index], options);
                         target.__mediaUpload?.reload?.();
                     });
-                    let nextX = origin.x, waitingGroup = destination;
-                    for (const job of remaining) {
-                        const row = job.input.recordId;
-                        let group = waitingGroup;
-                        waitingGroup = null;
-                        if (batch && !group) {
-                            group = createNode(GROUP);
-                            if (!group)
-                                throw new Error('素材组节点尚未加载');
-                            graph.add(group);
-                            created.push(group);
-                            group.pos = [nextX, origin.y];
-                            canvas.cards[group.id] = { x: nextX, y: origin.y, width: 730, expanded: true };
-                            nextX += 830;
-                            bindGroup(group);
-                        }
-                        if (group && (!group.title || group.title === '生成结果')) {
-                            const order = options.rows.findIndex(item => item.id === row);
-                            const name = options.rows[order]?.name || ('任务 ' + (order < 0 ? row : order + 1));
-                            const { groupCount, groupIndex } = job.source;
-                            group.title = Number(groupCount) > 1 && typeof groupIndex === 'number' ? name + ' · ' + (groupIndex + 1) : name;
-                        }
-                        const point = group ? canvas.cards[group.id] ?? origin : origin;
+                    let group = destination;
+                    if (batch && !group) {
+                        group = createNode(GROUP);
+                        if (!group)
+                            throw new Error('素材组节点尚未加载');
+                        graph.add(group);
+                        created.push(group);
+                        group.pos = [origin.x, origin.y];
+                        canvas.cards[group.id] = { ...origin, width: 730, expanded: true };
+                        bindGroup(group);
+                    }
+                    const point = group ? canvas.cards[group.id] ?? origin : origin;
+                    for (const [index, job] of remaining.entries()) {
                         const target = createNode(UPLOAD);
                         if (!target)
                             throw new Error('输出素材节点尚未加载');
@@ -164,13 +154,14 @@ export function createGenerationOutputs(node, app, history, createNode, ready) {
                         assign(target, job, options);
                         if (group)
                             target.properties.generationOutput.groupId = group.id;
-                        target.pos = [point.x, point.y];
-                        canvas.cards[target.id] = { x: point.x, y: point.y, width: 350, expanded: true };
+                        target.pos = [point.x + (index % 2) * 356, point.y + Math.floor(index / 2) * 260];
+                        canvas.cards[target.id] = { x: target.pos[0], y: target.pos[1], width: 350, expanded: true };
                         if (!group)
                             linkOutput(target);
                         group?.properties.members.push(target.id);
                         target.__mediaUpload?.reload?.();
                     }
+                    sortGroup(group);
                     refresh();
                     if (destination)
                         node.properties.generationOutputGroupId = destination.id;
