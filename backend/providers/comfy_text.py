@@ -4,7 +4,7 @@ import re
 from ..contracts.errors import InvalidInput
 from .contracts import Observation, ProviderUnavailable
 from .qwen import qwen_request
-from .optimization_contract import suggestion
+from .optimization_contract import text_suggestion
 
 MODEL = 'gpt-6-luna'
 
@@ -57,8 +57,10 @@ class ComfyTextProvider:
         text = '\n'.join(c['text'] for c in content if c.get('type') == 'output_text' and isinstance(c.get('text'), str))
         if result.get('status') != 'completed' or not text.strip() or any(c.get('type') == 'refusal' for c in content):
             return Observation('failed', remote_id, error_code='incomplete_text_response')
-        if snapshot['input'].get('entry') == 'table' and suggestion(result, snapshot['input']['optimization'])['status'] != 'valid':
-            return Observation('failed', remote_id, error_code='protected_reference_violation')
+        data = snapshot['input']
+        if data.get('entry') == 'table' and 'rewrite' not in data['optimization']:
+            if text_suggestion(text, data['optimization'])['status'] == 'invalid':
+                return Observation('failed', remote_id, error_code='protected_reference_violation')
         usage = result.get('usage') or {}
         safe_usage = {k: usage[k] for k in ('input_tokens', 'output_tokens', 'total_tokens') if isinstance(usage, dict) and type(usage.get(k)) is int and usage[k] >= 0}
         return Observation('succeeded', remote_id, text=text, metadata={'usage': safe_usage, **metadata})

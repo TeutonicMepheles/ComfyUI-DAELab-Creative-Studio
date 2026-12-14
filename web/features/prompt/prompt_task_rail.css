@@ -1,0 +1,14 @@
+.llm-io-task-rail{display:flex;gap:8px;overflow-x:auto;flex:none;max-width:100%;padding:2px;scrollbar-width:thin}
+.llm-io-task-rail[hidden]{display:none}
+.dae-ui:is(.llm-style-B,.prompt-opt-popover) .llm-io-task-rail button{box-sizing:border-box;display:grid;grid-template-columns:24px minmax(0,1fr);gap:4px 8px;flex:0 0 190px;text-align:left;padding:10px!important;border:1px solid var(--dae-border,#444)!important;border-radius:12px!important;background:var(--dae-surface-low,#202020)!important}
+.dae-ui:is(.llm-style-B,.prompt-opt-popover) .llm-io-task-rail button[aria-selected=true]{border-color:var(--dae-focus,#b8c4ff)!important;background:color-mix(in srgb,var(--dae-focus,#b8c4ff) 12%,var(--dae-surface,#242424))!important;box-shadow:inset 0 0 0 1px var(--dae-focus,#b8c4ff)}
+.llm-io-task-number{grid-row:span 2;align-self:center;text-align:center;background:var(--dae-surface-high,#333);border-radius:6px;padding:4px}
+.llm-io-task-rail button[aria-selected=true] .llm-io-task-number{background:var(--dae-primary,#b8c4ff);color:var(--dae-on-primary,#22243d)}
+.llm-io-task-text,.llm-io-task-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.llm-io-task-preview{color:var(--dae-text-muted,#aaa)}
+.llm-style-B .llm-io-task-rail{order:-1}
+.dae-ui:is(.llm-style-B,.prompt-opt-popover) .prompt-segments{display:inline-flex;align-items:center;gap:2px;flex:none;padding:4px;border-radius:12px;background:var(--dae-surface,#262626);border:0}
+.dae-ui:is(.llm-style-B,.prompt-opt-popover) .prompt-segments button[aria-pressed]{display:inline-flex;align-items:center;justify-content:center;flex:1 0 auto;width:auto;min-height:32px;height:32px;padding:0 12px!important;margin:0!important;border:0!important;border-radius:8px!important;background:transparent!important;color:var(--dae-text-muted,#aaa)!important;box-shadow:none!important;white-space:nowrap}
+.dae-ui:is(.llm-style-B,.prompt-opt-popover) .prompt-segments button[aria-pressed=true]{background:color-mix(in srgb,var(--dae-primary,#b8c4ff) 20%,var(--dae-surface,#262626))!important;color:var(--dae-text,#eee)!important}
+.dae-ui.prompt-opt-popover .prompt-segments button[aria-pressed]::after{content:none}
+.dae-ui .prompt-segments button[aria-pressed=false]:hover:enabled{color:var(--dae-text,#eee)!important}

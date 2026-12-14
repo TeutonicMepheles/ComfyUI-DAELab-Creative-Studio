@@ -3,7 +3,7 @@ import {Element,installDom} from './prompt_optimization_dom.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createOptimizationController,attachPromptOptimization} from '../../frontend/src/features/prompt/prompt_optimization_controller.mjs';
-import {OptimizationRevisions,freezeSnapshot,NAMESPACE} from '../../frontend/src/features/prompt/prompt_optimization_model.mjs';
+import {DEFAULT_REQUIREMENTS,OptimizationRevisions,freezeSnapshot,NAMESPACE} from '../../frontend/src/features/prompt/prompt_optimization_model.mjs';
 
 const clone=value=>structuredClone(value);
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
@@ -472,11 +472,29 @@ for(const scope of ['cell','column'])test(scope+' rewrites preview only, then ap
  let view=mount();t.after(()=>view.destroy());
  const find=(node,match)=>match(node)?node:node.children.map(child=>find(child,match)).find(Boolean);
  const control=label=>find(view.root,node=>node['aria-label']===label);
- const toggle=()=>find(view.root,node=>node.classList.contains('opt-switch'));
+ const toggle=()=>find(view.root,node=>node.tagName==='button'&&node['aria-pressed']==='false'&&['改写要求','改写结果'].includes(node.textContent));
  const click=element=>element.onclick({stopPropagation(){},preventDefault(){}});
- await flush();c.setRequirements('简化句子');await c.estimate();await c.submit();
+ await flush();
+ if(scope==='column'){
+  const rail=find(view.root,node=>node.className==='llm-io-task-rail');
+  assert.equal(rail.children.length,table.records.length);
+  const purpose=value=>find(view.root,node=>node.dataset.purpose===value);
+  assert.equal(purpose(''),undefined);
+  assert.equal(purpose('image').getAttribute('aria-pressed'),'true');
+  await click(purpose('video'));
+  assert.equal(control('改写模板').value,'minimax-faithful');
+  await click(purpose('image'));
+  assert.equal(control('改写模板').value,'qwen-faithful');
+  assert.equal(purpose('video').getAttribute('aria-pressed'),'false');
+  assert.equal(rail.children[0]['aria-selected'],'true');
+  await click(rail.children[1]);
+  assert.equal(rail.children[0]['aria-selected'],'false');
+  assert.equal(control('当前任务原文').value,table.records[1].values.p);
+  await click(rail.children[0]);
+ }
+ c.setRequirements('简化句子');await c.estimate();await c.submit();
  for(let i=0;i<count;i++){t.mock.timers.tick(1200);await flush();}
- const expected=scope==='cell'?'白猫。\n保留换行':'第 1 行\n白猫。\n保留换行\n\n第 2 行\n女孩合上书后站起。';
+ const expected=scope==='cell'?'白猫。\n保留换行':'第 1 行\n白猫。\n保留换行';
  assert.equal(control('改写结果').value,expected);
  assert.equal(control('改写结果').readOnly,true);
  assert.equal(control('改写要求').hidden,true);
@@ -487,6 +505,10 @@ for(const scope of ['cell','column'])test(scope+' rewrites preview only, then ap
  view.destroy();view=mount();
  assert.deepEqual(table,before);assert.equal(control('改写结果').value,expected);
  if(scope==='column'){
+  const rail=find(view.root,node=>node.className==='llm-io-task-rail');
+  assert.equal(rail.children.length,table.records.length);
+  await click(rail.children[1]);
+  assert.match(control('改写结果').value,/女孩合上书后站起/);
   table.records[1].values.p='手动改写';c.observe();
   assert.match(control('改写结果').value,/第 2 行 · 已过期/);
  }
@@ -504,4 +526,74 @@ for(const scope of ['cell','column'])test(scope+' rewrites preview only, then ap
   assert.equal(control('改写结果').hidden,false);assert.equal(control('改写结果').value,'第二次建议');
   assert.deepEqual(table,before);assert.equal(history.length,1);
  }
+});
+
+test('stored polish default does not contradict expansion, custom requirements survive',async()=>{
+ for(const requirements of [DEFAULT_REQUIREMENTS,'保留雪山，使用远景。']){
+  const table=makeTable(),service=fakeService();
+  let rows;
+  const controller=createOptimizationController({getTable:()=>table,identity:{documentId:'doc',tableId:'table'},
+   revisions:new OptimizationRevisions(),persist:()=>{},scope:'column',fieldId:'p',
+   preferences:{requirements,rewrite:{template:'minimax-expand',task:'reference'}},
+   api:{...service.api,estimate:async input=>{rows=input.rows;return {status:'unavailable'};}}});
+  try{
+   await flush();await controller.estimate();
+   assert.equal(rows.length,2);
+   for(const row of rows){
+    assert.deepEqual(row.rewrite,{version:1,strength:'expand',task:'reference'});
+    assert.equal(row.requirements,requirements===DEFAULT_REQUIREMENTS?'':requirements);
+    assert.equal(row.input.optimization_requirements,row.requirements);
+    assert.ok(!row.requirements.includes(DEFAULT_REQUIREMENTS));
+    if(requirements!==DEFAULT_REQUIREMENTS)assert.ok(row.requirements.includes(requirements));
+   }
+  }finally{controller.destroy();}
+ }
+});
+
+test('MiniMax review survives recovery, distinguishes unchanged expansion and keeps notes out of history',async t=>{
+ const doc=installDom(t);t.after(()=>doc.restore());
+ const {controller:c,service,table,revisions}=harness(t,{scope:'column',recordId:null});
+ await flush();c.setRewrite({template:'minimax-expand',task:'text2video'});
+ const body='integrated_multimodal_description: [Shot 1] 猫在柔和光线下。\noverall_soundscape: N/A\nnon_diegetic_music: N/A';
+ table.records[1].values.p=body;
+ service.hooks.advance=async(batch,row)=>{
+  const changed=row.snapshot.target.recordId==='r';
+  row.status='succeeded';
+  row.suggestion={status:changed?'valid':'unchanged',text:body,rewrite:{version:1,added_details:changed?['柔光']:[],warnings:changed?[]:['正文未变化']}};
+ };
+ await c.estimate();await c.submit();
+ for(let i=0;i<2;i++){t.mock.timers.tick(1200);await flush();}
+ const history=[],restored=createOptimizationController({getTable:()=>table,identity:{documentId:'doc',tableId:'table'},revisions,
+  persist(){},change(fn){history.push(clone(table));fn(table);},api:service.api,scope:'column',fieldId:'p'});
+ t.after(()=>restored.destroy());
+ await restored.recover(c.getState().batchId);
+ const state=restored.getState();
+ assert.equal(state.profile.template,'minimax-expand');
+ assert.equal(state.profile.task,'text2video');
+ assert.deepEqual(state.rows.map(row=>row.canApply),[true,false]);
+ const view=createOptimizationComposer({controller:restored,container:new Element('div'),fieldName:'提示词'});
+ t.after(()=>view.destroy());
+ const find=(el,cls)=>el.classList.contains(cls)?el:el.children.map(child=>find(child,cls)).find(Boolean);
+ const details=find(view.root,'opt-review-details'),rail=find(view.root,'llm-io-task-rail');
+ assert.match(details.textContent,/柔光/);
+ await rail.children[1].onclick({preventDefault(){},stopPropagation(){}});
+ assert.match(rail.children[1].children[1].textContent,/未扩写/);
+ assert.match(details.textContent,/正文未变化/);
+ assert.doesNotMatch(details.textContent,/柔光/);
+ await restored.applyAll();
+ assert.equal(history.length,1);
+ assert.equal(table.records[0].values.p,body);
+ assert.equal(service.count('advance'),2);
+});
+
+test('structured requests do not apply a response without review metadata',async t=>{
+ const {controller:c,service,history}=harness(t);
+ await flush();c.setRewrite({template:'minimax-faithful',task:'text2video'});
+ service.hooks.advance=async(batch,row)=>{
+  row.status='succeeded';row.suggestion={status:'valid',text:'普通说明'};
+ };
+ await c.estimate();await c.submit();t.mock.timers.tick(1200);await flush();
+ assert.equal(c.getState().rows[0].suggestionStatus,'invalid');
+ assert.match(c.getState().rows[0].reason,/审阅回执/);
+ await c.applyAll();assert.equal(history.length,0);
 });

@@ -1,3 +1,4 @@
+import {unexpanded} from './prompt_optimization_summary.mjs';
 // Presentation only: derive progress from observed tasks, never invent model percentages.
 const terminal=new Set(['succeeded','failed','skipped','stopped','unknown']);
 const active=new Set(['submitting','submitted','polling']);
@@ -26,6 +27,8 @@ export function optimizationStatus(state,{now=Date.now(),composing=false,keyDraf
   if(failed||stale)return show('attention','处理结束，部分结果需处理',`失败或无效 ${failed} 行 · 已过期 ${stale} 行 · 可应用 ${usable} 行。`,'warning');
   if(stopped)return show('stopped','已停止',`${stopped} 行未继续提交。已有结果仍可查看。`);
   if(reverted)return show('reverted','应用已撤销',`已撤销 ${reverted} 行${applied?` · 已应用 ${applied} 行`:''}；可使用重做恢复结果。`);
+  const unchangedExpansion=count(unexpanded);
+  if(unchangedExpansion)return show('attention','有任务未扩写',`${unchangedExpansion} 行返回原文，未写入。另有 ${usable} 行可应用。`,'warning');
   if(applied)return show('applied',usable?'部分建议已应用':'建议已应用',`已应用 ${applied} 行${usable?`，还有 ${usable} 行可应用`: '；可使用撤销恢复原文'}。`,'success');
   if(usable)return show('completed','优化完成，等待应用',`${usable} 行有有效建议。查看对比后应用，原提示词尚未改动。`,'success');
   return show('completed','处理完成',rows.some(r=>r.suggestionStatus==='unchanged')?'未发现可安全改进的内容，原提示词保持不变。':'没有可应用的建议，请查看各行结果说明。','success');

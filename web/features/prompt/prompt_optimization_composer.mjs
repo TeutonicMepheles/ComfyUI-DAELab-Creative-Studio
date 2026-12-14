@@ -1,6 +1,8 @@
+import {taskRail} from './prompt_task_rail.js';
+import {REWRITE_TASKS,REWRITE_TEMPLATES} from './rewrite_templates.js';
 import {createTableButton as button,tableIcon} from '../../ui/table_controls.mjs';
 import {optimizationProvider,DEFAULT_REQUIREMENTS} from './prompt_optimization_model.mjs';
-import {optimizationSummary} from './prompt_optimization_summary.mjs';
+import {optimizationSummary,unexpanded} from './prompt_optimization_summary.mjs';
 import {modelSourceBadge,modelSourceKind} from '../models/source_badge.js';
 import {getModelCatalog} from '../models/model_catalog.mjs';
 
@@ -32,7 +34,7 @@ function previewText(state) {
  return state.rows.filter(row=>row.status==='succeeded' && row.after &&
   (row.suggestionStatus==='valid' || Object.hasOwn(labels,row.suggestionStatus))).map(row=>{
    if(state.scope==='cell')return row.after;
-   const status=labels[row.suggestionStatus];
+   const status=unexpanded(row)?'未扩写':labels[row.suggestionStatus];
    return row.label+(status?' · '+status:'')+'\n'+row.after;
   }).join('\n\n');
 }
@@ -43,17 +45,52 @@ export function createOptimizationComposer({controller,container,fieldName}){
  composerStyle();container.classList.add('prompt-opt-popover');container.replaceChildren();
  let alive=true,composing=false,acting=false,state=controller.getState(),estimateTimer,settleTimer,localError='',riskSignature='';
  const view=el('section',container,undefined,'opt-composer'),head=el('header',view,undefined,'opt-head');
- const title=el('span',head,'改写要求'),scope=el('span',head,'','opt-muted');
+ const tabs=el('div',head,undefined,'prompt-segments'),scope=el('span',head,'','opt-muted');
+ tabs.setAttribute('role','group');tabs.setAttribute('aria-label','改写视图');
+ const purposes=el('div',view,undefined,'prompt-segments opt-purposes');
+ purposes.setAttribute('role','group');purposes.setAttribute('aria-label','提示词用途');
+ const purposeButtons=[['video','视频提示词'],['image','图片提示词']].map(([value,name])=>{
+  const control=button(name,()=>{
+   if(state.batchId)editingBatch=state.batchId;
+   if(control.getAttribute('aria-pressed')==='true'){render(state);return;}
+   const strength=state.profile?.strength||'faithful';
+   const template=REWRITE_TEMPLATES.find(t=>t.purpose===value&&t.strength===strength);
+   changeRewrite({template:template.id});
+  });
+  control.dataset.purpose=value;purposes.append(control);return control;
+ });
+ const rail=el('div',view,undefined,'llm-io-task-rail');
+ const original=el('textarea',view,undefined,'opt-original');original.readOnly=true;original.setAttribute('aria-label','当前任务原文');
+ let selectedId='';
+ const updateRail=taskRail(rail,button,id=>{selectedId=id;render(state);});
+ if(state.scope==='column')container.classList.add('opt-column');
+
+ const controls=el('div',view,undefined,'opt-rewrite');
+ const template=el('select',controls),task=el('select',controls),time=el('label',controls,'时长（秒）','opt-time'),duration=el('input',time);
+ for(const [control,name] of [[template,'改写模板'],[task,'生成任务'],[duration,'目标时长（秒）']])control.setAttribute('aria-label',name);
+ duration.type='number';duration.min='0.01';duration.max='120';duration.step='any';duration.placeholder='必填';
+ function options(control,key,entries){
+  if(control.dataset.choices===key)return;
+  control.dataset.choices=key;
+  control.replaceChildren(...entries.map(({id,label})=>{const option=el('option',null,label);option.value=id;return option;}));
+ }
+ function changeRewrite(value){if(controller.setRewrite(value))scheduleEstimate();}
+ template.onchange=()=>changeRewrite({...state.rewrite,template:template.value});
+ task.onchange=()=>changeRewrite({template:state.profile.template,task:task.value});
+ duration.oninput=()=>changeRewrite({template:state.profile.template,task:state.profile.task,duration:duration.valueAsNumber||0});
  const requirements=el('textarea',view,undefined,'opt-requirements');requirements.setAttribute('aria-label','改写要求');requirements.placeholder=DEFAULT_REQUIREMENTS;requirements.rows=4;
  const preview=el('textarea',view,undefined,'opt-requirements opt-preview');
  preview.setAttribute('aria-label','改写结果');preview.readOnly=true;preview.rows=4;
+ const reviewDetails=el('div',view,'','opt-review-details');
+ reviewDetails.setAttribute('aria-label','本行改写说明');
  let editingBatch=null;
- const switchView=button('改写要求',()=>{
-  editingBatch=preview.hidden?null:state.batchId;
+ function changeView(edit){
+  editingBatch=edit?state.batchId:null;
   render(state);
   (preview.hidden?requirements:preview).focus();
- });
- switchView.classList.add('opt-switch');head.insertBefore(switchView,scope);
+ }
+ const editTab=button('改写要求',()=>changeView(true)),resultTab=button('改写结果',()=>changeView(false));
+ tabs.append(editTab,resultTab);
  const progressArea=el('div',view,undefined,'opt-progress-area'),progressLabel=el('div',progressArea,undefined,'opt-progress-label');
  const progressText=el('span',progressLabel),progressDetail=el('span',progressLabel,undefined,'opt-muted');
  const progress=el('div',progressArea,undefined,'opt-progress');progress.setAttribute('role','progressbar');progress.setAttribute('aria-label','整列改写进度');progress.setAttribute('aria-valuemin','0');progress.setAttribute('aria-valuemax','100');const bar=el('div',progress);
@@ -86,7 +123,7 @@ export function createOptimizationComposer({controller,container,fieldName}){
  const apply=button('应用结果',()=>run(()=>controller.applyAll()),true);tableIcon(apply,'check-line','应用结果');const applyLabel=el('span',apply,'应用结果');apply.classList.add('opt-apply');
  actions.append(start,stop,regenerate,apply);
  const fence=button('封存原批次',()=>run(()=>controller.fenceOriginalBatch()));fence.classList.add('opt-recover');view.insertBefore(fence,footer);
- const recover=button('查询原任务',()=>run(()=>controller.recover()));recover.classList.add('opt-recover');view.insertBefore(recover,footer);
+ const recover=icon('查询原任务','arrow-go-back-line',()=>run(()=>controller.recover()));actions.insertBefore(recover,start);
  function scheduleEstimate(){clearTimeout(estimateTimer);estimateTimer=setTimeout(()=>{if(alive&&!composing&&controller.getState().permissions.canEstimate)void controller.estimate();},400);}
  requirements.addEventListener('compositionstart',()=>{composing=true;clearTimeout(estimateTimer);render(state);});
  requirements.addEventListener('compositionend',()=>{composing=false;controller.setRequirements(requirements.value);scheduleEstimate();});
@@ -94,14 +131,46 @@ export function createOptimizationComposer({controller,container,fieldName}){
  function render(next){
   if(!alive)return;state=next;rebuildModelMenu();const s=optimizationSummary(state),p=state.permissions||{},hasBatch=Boolean(state.batchId),waiting=s.pending>0&&!state.paused&&!state.stopped,locked=p.canChangeProvider===false;
   const legacy=!modelButtons.some(m=>m.item.id===state.model),selected=modelButtons.find(m=>m.item.id===state.model)?.item;
-  title.textContent=state.busy&&state.operationName==='apply'?'正在应用':waiting?'正在改写':hasBatch&&!state.draftActive?(s.failed||s.unknown?'改写结束':state.paused&&s.pending||s.stopped?'改写已暂停':'改写完成'):'改写要求';
-  const result=hasBatch&&!waiting&&!s.inflight?previewText(state):'';
+  const tasks=controller.columnTasks?.()||[];
+  const current=tasks.find(task=>task.id===selectedId)||tasks[0];
+  selectedId=current?.id||'';
+  rail.hidden=!current;
+  const status={failed:'失败',unknown:'结果未知',skipped:'已跳过',stopped:'已停止',unchanged:'未改动',applied:'已应用',valid:'待应用',stale:'已过期',reverted:'已撤销',invalid:'无效'};
+  const label=row=>unexpanded(row)?'未扩写':status[row?.suggestionStatus]||status[row?.status];
+  if(current)updateRail(tasks.map(t=>({...t,name:t.name+(label(t.result)?' · '+label(t.result):'')})),selectedId);
+  const row=current?current.result:state.rows?.[0];
+  const result=hasBatch&&!waiting&&!s.inflight?(current?
+   (row&&previewText({...state,rows:[row]}))||[label(row)||'未生成',row?.reason||state.range?.skipped?.find(r=>r.recordId===selectedId)?.reason].filter(Boolean).join(' · ')
+   :previewText(state)||[label(row),row?.reason].filter(Boolean).join(' · ')):'';
   if(preview.value!==result){preview.value=result;preview.scrollTop=0;}
-  switchView.hidden=!result;
   preview.hidden=!result||editingBatch===state.batchId;
+  const review=preview.hidden||row?.suggestionStatus==='invalid'?null:row?.review;
+  const details=[
+   ...(Array.isArray(review?.added_details)?review.added_details.map(text=>'新增 · '+text):[]),
+   ...(Array.isArray(review?.warnings)?review.warnings.map(text=>'注意 · '+text):[])
+  ].join('\n');
+  if(reviewDetails.textContent!==details){reviewDetails.textContent=details;reviewDetails.scrollTop=0;}
+  reviewDetails.hidden=!details;
+  editTab.setAttribute('aria-pressed',String(preview.hidden));
+  resultTab.setAttribute('aria-pressed',String(!preview.hidden));
+  resultTab.disabled=!result;
+  original.hidden=!current||!preview.hidden;
+  if(current&&original.value!==current.text){original.value=current.text;original.scrollTop=0;}
   requirements.hidden=!preview.hidden;
-  switchView.textContent=preview.hidden?'查看结果':'改写要求';
-  if(result&&!state.busy)title.textContent=preview.hidden?'改写要求':state.draftActive?'上次改写结果':'改写结果';
+  purposes.hidden=!controller.setRewrite;
+  const profile=state.profile||{},kind=profile.purpose;
+  controls.hidden=!preview.hidden||!controller.setRewrite||!kind;
+  for(const control of [...purposeButtons,template,task,duration])control.disabled=locked;
+  for(const control of purposeButtons)control.setAttribute('aria-pressed',String(control.dataset.purpose===kind));
+  template.hidden=task.hidden=!kind;
+  time.hidden=duration.hidden=!['frames2video','lastImage2video'].includes(profile.task);
+  if(document.activeElement!==duration)duration.value=profile.duration||'';
+  if(kind){
+   options(template,kind,REWRITE_TEMPLATES.filter(t=>t.purpose===kind));
+   options(task,kind,REWRITE_TASKS.filter(t=>t.purpose===kind));
+   template.value=profile.template;task.value=profile.task;
+  }
+  requirements.placeholder=kind?'补充要求（可选）':DEFAULT_REQUIREMENTS;
   scope.textContent=`${fieldName} · ${s.total} ${state.scope==='cell'?'格':'行'}`;
   if(!composing&&document.activeElement!==requirements)requirements.value=state.requirements||'';
   requirements.disabled=locked&&!composing;model.disabled=locked;modelName.textContent=selected?.label.replace(/（(?:本地|Comfy)）$/,'')||'未识别模型';
@@ -112,13 +181,13 @@ export function createOptimizationComposer({controller,container,fieldName}){
   for(const {b,item} of modelButtons){b.setAttribute('aria-selected',String(state.model===item.id));b.disabled=locked||item.status==='unavailable';b.dataset.modelStatus=item.status;b.setAttribute('aria-label',item.status==='checking'?`正在检测此模型：${item.label}`:item.status==='unavailable'?`不可用：${item.label}`:item.label);}
   const applicationDetail=[[s.applied,'已应用'],[s.reverted,'已撤销']].filter(([n])=>n).map(([n,label])=>`${label} ${n} 行`).join(' · ');
   progressArea.hidden=!hasBatch;progressText.textContent=`${s.completed} / ${s.total} 行已完成`;progressDetail.textContent=waiting?`${s.percent}%`:applicationDetail||'尚未应用';bar.style.width=s.percent+'%';progress.setAttribute('aria-valuenow',String(s.percent));progress.setAttribute('aria-valuetext',`${s.completed} 行完成，${s.failed} 行失败，${s.skipped} 行跳过`);
-  summary.textContent=[[s.failed,'失败'],[s.skipped,'跳过'],[s.stale,'过期'],[s.unknown,'结果未知'],[s.stopped,'停止'],[s.unchanged,'未改动']].filter(([n])=>n).map(([n,label])=>`${label} ${n} 行`).join(' · ')||(waiting?'完成后可统一应用结果。':s.valid?`待应用 ${s.valid} 行`:'');summary.hidden=!summary.textContent;
+  summary.textContent=[[s.failed,'失败'],[s.skipped,'跳过'],[s.stale,'过期'],[s.unknown,'结果未知'],[s.stopped,'停止'],[s.unexpanded,'未扩写'],[s.unchanged-s.unexpanded,'未改动']].filter(([n])=>n).map(([n,label])=>`${label} ${n} 行`).join(' · ')||(waiting?'完成后可统一应用结果。':s.valid?`待应用 ${s.valid} 行`:'');summary.hidden=!summary.textContent;
   const riskKey=JSON.stringify((state.unknownRequests||[]).map(r=>r.requestId).sort());if(riskKey!==riskSignature){riskSignature=riskKey;ack.checked=false;}
   const unknown=state.unknownRequests?.length>0;acknowledge.hidden=!unknown;ackLabel.textContent=(state.unknownRequests||[]).some(r=>optimizationProvider(r.model)!=='qwen')?'我了解历史请求结果未知，重新生成可能重复计费':'我了解历史本地请求结果未知，将显式重新生成';
   const reason=localError||state.error||state.inactiveReason||state.quote?.reason;
   message.textContent=reason||(s.reverted?'本次应用已撤销，可使用重做恢复结果。':(!hasBatch||state.draftActive)&&state.provider!=='deepseek'?optimizationCostSummary(state):'');message.hidden=!message.textContent;message.dataset.error=String(Boolean(reason));
   stop.hidden=!p.canStop;stop.disabled=acting||state.busy;start.hidden=Boolean(p.canStop)||hasBatch&&!p.canContinue;regenerate.hidden=!hasBatch||Boolean(p.canStop)||Boolean(p.canContinue);apply.hidden=!hasBatch||waiting||s.inflight>0||Boolean(result&&preview.hidden);
-  start.title=p.canContinue?(state.continuationReady?'继续剩余行':'核对继续任务'):'开始改写';start.setAttribute('aria-label',start.title);startLabel.textContent=p.canContinue?'继续':'优化';
+  start.title=p.canContinue?(state.continuationReady?'继续剩余行':'核对继续任务'):'开始改写';start.setAttribute('aria-label',start.title);startLabel.textContent=p.canContinue?'继续':current?'优化整列':'优化';
   start.disabled=acting||state.busy||composing||Boolean(state.inactiveReason)||legacy||unknown&&!ack.checked||(!p.canSubmit&&!p.canEstimate&&!p.canContinue);
   regenerate.disabled=acting||state.busy||composing||locked||legacy||unknown&&!ack.checked;apply.disabled=preview.hidden||acting||state.busy||s.inflight>0||s.pending>0&&!state.paused||!p.canApplyAll;applyLabel.textContent=s.valid?`应用 ${s.valid} 行`:applicationDetail||'应用结果';
   fence.hidden=!p.canFence;fence.disabled=acting||state.busy||composing;

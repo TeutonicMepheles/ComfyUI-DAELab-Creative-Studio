@@ -102,7 +102,7 @@ test('table connections keep the PE switch available and validate the active mod
 
 test('opening an older saved proposal exposes explicit recovery without publishing on load',t=>{
  const env=environment(t),a=panel(t,env,50,{proposal:true}),before=JSON.stringify(a.state());
- env.tick();assert.ok(a.root.children.find(child=>child.textContent==='恢复原结果'));assert.equal(a.run.beforeNode,undefined);assert.equal(a.state().appliedIO,undefined);assert.equal(JSON.stringify(a.state()),before);
+ env.tick();assert.equal(a.run.beforeNode.getAttribute('aria-label'),'恢复原结果');assert.equal(a.state().appliedIO,undefined);assert.equal(JSON.stringify(a.state()),before);
 });
 
 test('PE table mode follows per-row reference images and model switches without bypassing missing images',t=>{
@@ -269,7 +269,7 @@ test('unknown original request blocks replacement submission after panel reload'
 function recoverySetup(t,id){
  const env=environment(t),a=panel(t,env,id);a.state().purpose='image';
  a.upstream.snapshot={version:1,rows:[{id:'row-A',text:'原文甲',image:{kind:'image',filename:'a.png',future:{referenceId:'keep-A'}}},{id:'row-B',text:'原文乙'}]};a.release.sync();
- const recover=a.root.children.find(child=>child.textContent==='恢复原结果');return {a,env,recover};
+ const recover=a.run.beforeNode;return {a,env,recover};
 }
 test('a failed row does not block later rows and retry reuses successful rows',async t=>{
  const {a}=recoverySetup(t,61),jobs=[],calls=[];

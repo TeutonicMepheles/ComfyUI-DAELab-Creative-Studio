@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {OptimizationRevisions,freezeSnapshot,inspectTarget,matchesSnapshot,restoreSuggestion,applySuggestions,appliedSuggestionStatus,ensureIdentity,forkDocumentIdentity,prepareWorkflowIdentity,NAMESPACE} from '../../frontend/src/features/prompt/prompt_optimization_model.mjs';
+import {QWEN_MODEL,OptimizationRevisions,freezeSnapshot,inspectTarget,matchesSnapshot,restoreSuggestion,applySuggestions,appliedSuggestionStatus,ensureIdentity,forkDocumentIdentity,prepareWorkflowIdentity,NAMESPACE} from '../../frontend/src/features/prompt/prompt_optimization_model.mjs';
 const identity={documentId:'doc',tableId:'table'};
 function table(){return {fields:[{id:'scene',name:'画面',type:'text'},{id:'p',name:'图片提示词',type:'json',presentation:'prompt',promptTemplate:{kind:'column-template',version:1,segments:[{type:'column',fieldId:'scene'}]}},{id:'q',name:'视频提示词',type:'json',presentation:'prompt'}],records:[{id:'r',selected:false,values:{scene:'雨后的街道',q:{kind:'column-template',version:1,segments:[{type:'text',text:'女孩合上书，然后起身。'}]}}},{id:'r2',values:{scene:'白猫'}},{id:'empty',values:{}}],meta:{}};}
 const target=(r='r',f='p')=>({...identity,recordId:r,fieldId:f});
@@ -37,3 +37,45 @@ test('same visible text but changed template/override semantics invalidates snap
 test('plain strings retain representation and do not change external configuration',async()=>{const t=table();t.fields[1]={id:'p',name:'提示词',type:'text'};t.records[0].values.p='白猫，白色的猫。';const f=await freezeSnapshot(t,target(),new OptimizationRevisions());assert.equal(restoreSuggestion(f,'一只白猫。').document,'一只白猫。');});
 
 test('public workflow load hook separates native Save As and Duplicate but preserves raw file copies',()=>{const data={id:'native-old',extra:{[NAMESPACE]:{version:1,documentId:'doc',nativeWorkflowId:'native-old'}},nodes:[{type:'DAELAB.Table',properties:{[NAMESPACE]:{tableId:'table',batches:['original']}}}]};prepareWorkflowIdentity(data);assert.equal(data.extra[NAMESPACE].documentId,'doc');const duplicate=structuredClone(data);duplicate.id='native-new';prepareWorkflowIdentity(duplicate);assert.notEqual(duplicate.extra[NAMESPACE].documentId,'doc');assert.notEqual(duplicate.nodes[0].properties[NAMESPACE].tableId,'table');assert.deepEqual(duplicate.nodes[0].properties[NAMESPACE].batches,[]);assert.equal(data.nodes[0].properties[NAMESPACE].tableId,'table');});
+
+test('table templates freeze per-row target, manual overrides and protected references',async()=>{
+ const t=table(),r=new OptimizationRevisions(),nonce='template';
+ t.fields.push({id:'g',generation:{kind:'video',mode:'frames2video',promptFieldId:'p',settings:{duration:5}}});
+ const freeze=(rewrite,id='r')=>freezeSnapshot(t,target(id),r,{nonce,rewrite,requirements:'保留颜色'});
+ t.records[1].meta={generationSettings:{p:{g:{kind:'image',mode:'image2image'}}}};
+ const auto=await freeze({}),other=await freeze({},'r2');
+ assert.deepEqual(auto.wire.rewrite,{version:1,strength:'faithful',task:'frames2video',duration:5});
+ assert.equal(auto.wire.requirements,'保留颜色');
+ assert.equal(other.wire.rewrite,undefined);
+ assert.match(other.wire.requirements,/Qwen Image · 润色提示词\n图片编辑/);
+ const manual=await freeze({template:'qwen-expand',task:'text2image'});
+ assert.equal(manual.wire.input.purpose,'image');
+ assert.match(manual.wire.requirements,/扩写提示词\n文生图/);
+ assert.ok(manual.wire.requirements.endsWith('保留颜色'));
+ assert.deepEqual(manual.wire.input.protected_tokens,auto.wire.input.protected_tokens);
+ assert.notEqual(manual.wire.snapshotDigest,auto.wire.snapshotDigest);
+ const recovered=await freezeSnapshot(t,target(),r,{nonce,restoredPurpose:manual.wire.purpose,requirements:manual.wire.requirements});
+ assert.deepEqual(recovered.wire,manual.wire);
+ await assert.rejects(freeze({template:'minimax-expand',task:'lastImage2video',duration:0}),/时长/);
+});
+
+test('MiniMax keeps template parameters frozen separately and round-trips protected tokens',async()=>{
+ const t=table(),revisions=new OptimizationRevisions(),nonce='template';
+ const freeze=opts=>freezeSnapshot(t,target(),revisions,{nonce,...opts});
+ const rewrite={template:'minimax-expand',task:'reference'},frozen=await freeze({rewrite});
+ const s=frozen.wire;
+ assert.equal(s.requirements,'');
+ assert.equal(s.input.optimization_requirements,'');
+ assert.equal(s.maxOutputTokens,2048);
+ assert.equal((await freeze({rewrite,model:QWEN_MODEL})).wire.maxOutputTokens,1024);
+ assert.notEqual((await freeze({rewrite:{...rewrite,template:'minimax-faithful'}})).wire.snapshotDigest,s.snapshotDigest);
+ assert.notEqual((await freeze({rewrite:{...rewrite,task:'text2video'}})).wire.snapshotDigest,s.snapshotDigest);
+ assert.deepEqual((await freeze({restoredPurpose:s.purpose,restoredRewrite:s.rewrite,requirements:s.requirements})).wire,s);
+ const token=s.input.protected_tokens[0];
+ const text=['subject_definitions: '+token,'summary: 猫','retention_analysis: 保持主体','detailed_description: [Shot 1] 画面光线柔和。','overall_soundscape: N/A','non_diegetic_music: N/A'].join('\n');
+ const result=restoreSuggestion(frozen,text);
+ assert.equal(result.status,'valid');
+ assert.deepEqual(result.document.segments[1],{type:'column',fieldId:'scene'});
+ assert.throws(()=>restoreSuggestion(frozen,text.replace(token,'')),/保护标记/);
+ assert.throws(()=>restoreSuggestion(frozen,JSON.stringify([text])),/格式/);
+});

@@ -40,6 +40,8 @@ pixel presets used by the UI; `image_dimensions.py` owns the shared construction
 
 comfy_text.py shares GPT-6 Luna optimization between standalone and table entrypoints. Native Comfy Responses transport, login and official credit pricing are injected from integrations/comfyui. Paid POST requests never retry automatically; an available original response ID can be queried without creating a replacement. Credentials never enter frozen inputs or the ledger.
 
+Table snapshots with a `rewrite` field use the same model instructions, section assembly and review checks as standalone requests. The service decodes the response once before storing the receipt. Table reference and context-copy checks run on the assembled text. Snapshots without this field retain the plain-text contract. See [prompt rewrite](../../docs/architecture/PROMPT_REWRITE.md).
+
 deepseek.py implements explicit DeepSeek Flash text optimization through the shared ledger. Its fixed HTTPS transport disables redirects, proxy inheritance and automatic retries. Request-scoped or host-configured credentials are resolved outside snapshots. Lost responses remain unknown; neither recovery nor lookup recreates a completion. Table requests retain protected-reference validation and require an accepted USD estimate before advance.
 
 comfy_video.py maps frozen image/video references and mode-specific installed schemas into official Seedance and MiniMax H3 API node graphs. Host assembly explicitly enables these remote providers; credentials remain in the host queue's transient sensitive fields. No provider-owned network client or fallback is added.

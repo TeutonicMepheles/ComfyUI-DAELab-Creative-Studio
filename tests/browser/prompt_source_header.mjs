@@ -32,6 +32,17 @@ try{
    const r=e.getBoundingClientRect();
    return e.contains(document.activeElement)&&e.scrollWidth<=e.clientWidth&&r.top>=0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth;
   }));
+  assert.ok(await box.evaluate(root=>{
+   const icons=root.querySelectorAll('.opt-actions button.opt-icon:not(.opt-start)');
+   return icons.length===3&&Array.from(icons).every(button=>{
+    const probe=button.cloneNode(true);
+    probe.hidden=false;probe.style.position='absolute';probe.style.visibility='hidden';
+    button.after(probe);
+    const r=probe.getBoundingClientRect();
+    probe.remove();
+    return r.width>0&&Math.abs(r.width-r.height)<0.5;
+   });
+  }),'Recovery, stop and regenerate buttons stay square at canvas zoom');
   await box.locator('.opt-model').click();
   await box.locator('.opt-model-menu').waitFor();
   await page.keyboard.press('Escape');

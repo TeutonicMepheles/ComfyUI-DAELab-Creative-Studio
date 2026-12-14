@@ -63,6 +63,14 @@ def instructions(data):
         target += '比例、像素和分辨率由生成配置负责，不写入正文，也不修改外部配置。'
     else:
         fields = REF_FIELDS if config['task'] == 'reference' else FIELDS
+        if config['strength'] == 'expand':
+            strength += (
+                '本次明确要求扩写，不能只把原文拆分到模板字段。普通正文已给出主体且允许增补时，'
+                '在 [Shot 1] 镜头描述中至少落实一条具体、可见、契合原主体的构图、光线或材质细节，'
+                '或细化已有动作的连续过程。不要只写“画面清晰”“构图合理”等笼统要求。'
+                '将实际增补的细节逐条如实写入 added_details，不要把格式整理列为新增细节。'
+                '不根据动态引用、素材标签或不可见的参考画面臆造细节。若仅有引用、普通正文信息不足、'
+                '用户禁止增补或约束不允许扩写，保持原意，added_details 留空，在 warnings 中说明原因。')
         example = {field: ('[Shot 1] 镜头描述' if field in ('detailed_description', FIELDS[0]) else '字段内容') for field in fields}
         target = ('MiniMax H3：prompt 必须是 JSON 对象，使用这些精确的英文字段名作为键，字段值是字符串：' + '、'.join(fields) + '。'
                   '字段名不要写进字段值，由程序组装最终正文。'
@@ -72,8 +80,9 @@ def instructions(data):
                   '不要输出首尾帧对齐首行，由程序根据明确模式和时长组装。'
                   f'本次明确选择的任务模式为 {config["task"]}；'
                   + (f'实际目标时长为 {config["duration"]} 秒。' if config.get('duration') else '未提供时长，不猜测秒数。'))
+    details = ['镜头描述中实际新增的可视细节'] if data['purpose'] == 'video-minimax' and config['strength'] == 'expand' else []
     return common + strength + target + ('输出一个 JSON 对象且仅包含 prompt、added_details（字符串数组）、'
-                                       'warnings（字符串数组）。格式示例：'+json.dumps({'prompt': example, 'added_details': [], 'warnings': []}, ensure_ascii=False)+
+                                       'warnings（字符串数组）。格式示例：'+json.dumps({'prompt': example, 'added_details': details, 'warnings': []}, ensure_ascii=False)+
                                        '。prompt 是完整生成正文。正文内的换行必须编码为 JSON 转义。不要输出 Markdown 围栏。')
 
 
@@ -127,6 +136,33 @@ def assemble_minimax_sections(sections, fields):
     )
 
 
+def _tag_verbatim_shot_dialogue(source, text, task):
+    """Only recover one unambiguous, explicitly attributed Chinese quotation."""
+    if re.search(r'</?d\b', text, re.I):
+        return text
+    originals = list(SPEECH.finditer(source))
+    matches = list(SPEECH.finditer(text))
+    if len(originals) != 1 or len(matches) != 1:
+        return text
+    original, actual = originals[0], matches[0]
+    # Groups 2–5 are attributed quotations. Exclude greetings, bare captions,
+    # existing tags, and any inferred speaker or punctuation changes.
+    if original.lastindex not in (2, 3, 4, 5) or actual.lastindex not in (2, 3, 4, 5):
+        return text
+    words = original[original.lastindex]
+    if (actual[actual.lastindex] != words or source.count(words) != 1 or text.count(words) != 1
+            or not re.search(r'[\u3400-\u9fff]', words)
+            or re.search(r'[\u3040-\u30ff\uac00-\ud7af\[\]\r\n⟦⟧]', words)):
+        return text
+    field = 'detailed_description' if task == 'reference' else FIELDS[0]
+    start = text.find('[Shot 1]', text.index(field + ':'))
+    end = text.index('\noverall_soundscape:')
+    if not start < actual.start() < end:
+        return text
+    left, right = actual.span(actual.lastindex)
+    return text[:left-1] + '<d>[Chinese]' + words + '</d>' + text[right+1:]
+
+
 def checked_result(raw, data):
     config = options(data)
     if config is None:
@@ -166,6 +202,8 @@ def checked_result(raw, data):
         # checked by the frontend before output, and never silently substituted.
         spoken = [next(group.strip() for group in match.groups() if group is not None)
                   for match in SPEECH.finditer(data.get('source', ''))]
+        if len(spoken) == 1:
+            text = _tag_verbatim_shot_dialogue(data['source'], text, config['task'])
         actual = re.findall(r'<d>\s*(?:\[[^\]\n]+\])?([^<]*)</d>', text)
         if spoken and (len(actual) != len(spoken) or any(
                 words.strip() != original and re.sub(r'[。！？!?]+$', '', words.strip()) != original
@@ -185,4 +223,9 @@ def checked_result(raw, data):
                 prefix = f'How the reference pictures align with the target video — <Picture 1> (from [Shot {last}]) aligns with the {end}-second mark of the target video.'
         if prefix:
             text = prefix + '\n\n' + text
+        if config['strength'] == 'expand' and not any(detail.strip() for detail in result['added_details']):
+            result['added_details'] = []
+            warning = '模型未报告新增细节，可能仅整理了格式，请核对扩写内容。'
+            if warning not in result['warnings']:
+                result['warnings'].append(warning)
     return text.strip(), {'rewrite': {'version': 1, 'added_details': result['added_details'], 'warnings': result['warnings']}}

@@ -1,5 +1,6 @@
+import {tableRewriteChoice} from './table_rewrite.js';
 import {optimizationTaskSnapshots,trackTaskCompletion} from '../generation/task_snapshots.mjs';
-import {canonical,OptimizationRevisions,freezeSnapshot,matchesSnapshot,restoreSuggestion,applySuggestions,appliedSuggestionStatus,inspectTarget,displaySuggestion,NAMESPACE,optimizationProvider} from './prompt_optimization_model.mjs';
+import {DEFAULT_REQUIREMENTS,canonical,OptimizationRevisions,freezeSnapshot,matchesSnapshot,restoreSuggestion,applySuggestions,appliedSuggestionStatus,inspectTarget,displaySuggestion,NAMESPACE,optimizationProvider} from './prompt_optimization_model.mjs';
 import {getModelCatalog} from '../models/model_catalog.mjs';
 import {canSubmitModel} from '../models/model_catalog_ui.mjs';
 import {createPromptOptimizationApi} from './prompt_optimization_api.mjs';
@@ -11,6 +12,17 @@ import {describeTableSource,focusTableSource} from '../../application/table_exch
 const activeStatuses=new Set(['submitting','submitted','polling']);
 const terminal=new Set(['succeeded','failed','skipped','stopped','unknown']);
 const uuid=()=>crypto.randomUUID();
+// Earlier batch recovery persisted the built-in polish instruction as a draft.
+function savedRequirements(text=''){
+ return text?.trim()===DEFAULT_REQUIREMENTS?'':text||'';
+}
+
+function scopeProfile(table,{fieldId,scope,recordId},choice){
+ const linked=table.fields.filter(f=>f.generation?.promptFieldId===fieldId);
+ const configs=table.records.filter(r=>scope!=='cell'||r.id===recordId).flatMap(r=>linked.map(f=>r.meta?.generationSettings?.[fieldId]?.[f.id]||f.generation));
+ return tableRewriteChoice(configs,choice);
+}
+
 export function createOptimizationController({getTable,identity,revisions,persist,change,api,scope,fieldId,recordId,isActive=()=>true,onBatch=()=>{},onApplied=()=>{},onMissingBatch=()=>{},getAppliedRequestIds=()=>[],instanceId=uuid(),preferences={},onPreferences=()=>{},edits=null,persistIntent=null}){
  let dead=false,epoch=0,lifecycle=0,lease=null,batch=null,timer=null,prepared=[],running=false,requiresContinue=false,continuationQuoteId=null,acknowledgeUnknownRequestIds=[];
  const listeners=new Set(),items=new Map();
@@ -18,7 +30,7 @@ export function createOptimizationController({getTable,identity,revisions,persis
  const operations=new Map();
  const modelCatalog=getModelCatalog();
  const initialModels=modelCatalog.snapshot({family:'optimization'}).filter(model=>!['qwen-image-2.1-pe','qwen3.8-27b-w4a8'].includes(model.id));
- const state={scope,fieldId,recordId,requirements:preferences.requirements||'',model:preferences.model||(initialModels.find(model=>model.provider==='qwen'&&model.selectable)||initialModels.find(model=>model.selectable))?.id||'',models:initialModels,range:{total:0,processable:0,skipped:[]},quote:null,busy:false,error:'',rows:[],batchId:null,permissions:{}};
+ const state={rewrite:preferences.rewrite||{},scope,fieldId,recordId,requirements:savedRequirements(preferences.requirements),model:preferences.model||(initialModels.find(model=>model.provider==='qwen'&&model.selectable)||initialModels.find(model=>model.selectable))?.id||'',models:initialModels,range:{total:0,processable:0,skipped:[]},quote:null,busy:false,error:'',rows:[],batchId:null,permissions:{}};
  const batchProvider=()=>optimizationProvider(batch?.rows?.[0]?.snapshot?.model||state.model);
  const providerLocked=()=>missingBatch||blockingOperations>0||[...items.values()].some(i=>activeStatuses.has(i.status)||['queued','preparing'].includes(i.status));
  const unknownIds=()=> (state.unknownRequests||[]).map(r=>r.requestId);
@@ -32,10 +44,11 @@ export function createOptimizationController({getTable,identity,revisions,persis
   state.paused=Boolean(requiresContinue||batch?.paused);state.stopped=Boolean(batch?.stopped);
   state.operationName=[...operations.values()].at(-1)||'';
   state.provider=optimizationProvider(state.model);
+  state.profile=scopeProfile(getTable(),state,state.rewrite);
   const rowNumbers=new Map(getTable().records.map((row,index)=>[row.id,index+1]));
   state.rows=[...items.values()].map(item=>{const s=item.frozen?.wire||item.snapshot;const match=(!edits||item.editTicket&&edits.can(item.editTicket))&&item.frozen&&matchesSnapshot(getTable(),identity,revisions,item.frozen,{observed:true});const suggestionStatus=item.applied?appliedSuggestionStatus(getTable(),item):item.suggestion?.status==='valid'&&!match?'stale':item.suggestion?.status;
    const provider=optimizationProvider(s?.model),currency=provider==='qwen'?'local':provider==='deepseek'?'USD':'credits';
-   return {requestId:item.requestId,recordId:s?.target.recordId,label:`第 ${rowNumbers.get(s?.target.recordId)||0} 行`,before:s?.input?displaySuggestion({wire:s},s.input.prompt_text):'',after:s?.input?displaySuggestion({wire:s},item.suggestion?.text||''):'',status:item.status,suggestionStatus,reason:suggestionStatus==='applied'?'':suggestionStatus==='reverted'?'本次应用已撤销，可使用重做恢复结果':suggestionStatus==='stale'?'目标或依赖已变化，建议仅供查看':item.suggestion?.reason||item.error||'',canApply:suggestionStatus==='valid'&&match&&isActive(),provider,currency,actualCredits:provider==='deepseek'?null:item.actualCredits??null,usageCostUSD:provider==='deepseek'?item.usageCostUSD??null:null};});
+   return {requestId:item.requestId,recordId:s?.target.recordId,label:`第 ${rowNumbers.get(s?.target.recordId)||0} 行`,before:s?.input?displaySuggestion({wire:s},s.input.prompt_text):'',after:s?.input?displaySuggestion({wire:s},item.suggestion?.text||''):'',status:item.status,suggestionStatus,rewrite:s?.rewrite,review:item.suggestion?.rewrite,reason:suggestionStatus==='applied'?'':suggestionStatus==='reverted'?'本次应用已撤销，可使用重做恢复结果':suggestionStatus==='stale'?'目标或依赖已变化，建议仅供查看':item.suggestion?.reason||item.error||'',canApply:suggestionStatus==='valid'&&match&&isActive(),provider,currency,actualCredits:provider==='deepseek'?null:item.actualCredits??null,usageCostUSD:provider==='deepseek'?item.usageCostUSD??null:null};});
   state.unknownRequests=(state.unknownRequests||[]).map(r=>({...r,label:rowNumbers.has(r.target?.recordId)?`第 ${rowNumbers.get(r.target.recordId)} 行`:'历史目标'}));
   const inFlight=Boolean(state.requestActivity)||[...items.values()].some(i=>activeStatuses.has(i.status)),queued=[...items.values()].some(i=>['queued','preparing'].includes(i.status));
   const resumable=[...items.values()].some(i=>['queued','preparing','stopped'].includes(i.status));
@@ -53,11 +66,23 @@ export function createOptimizationController({getTable,identity,revisions,persis
   state.draftActive=true;const e=++epoch,model=state.model,requirements=state.requirements;estimateEpoch=e;state.error='';state.quote={status:'estimating'};releasePrepared();update();
   try{
   const table=getTable(),rows=scope==='cell'?table.records.filter(r=>r.id===recordId):table.records;
+  const rewrite={...state.rewrite,template:state.profile.template};
   const pending=[],skipped=[];const temporary=new OptimizationRevisions(revisions.serialize());
-  for(const row of rows)try{const target={...identity,recordId:row.id,fieldId},editTicket=edits?.begin(target,uuid());const frozen=await freezeSnapshot(table,target,temporary,{model,requirements,begin:true});pending.push({...frozen,editTicket});}catch(error){skipped.push({recordId:row.id,reason:error.message});}
+  for(const row of rows){
+   let editTicket;
+   try{
+    const target={...identity,recordId:row.id,fieldId};
+    editTicket=edits?.begin(target,uuid());
+    const frozen=await freezeSnapshot(table,target,temporary,{model,requirements,rewrite,begin:true});
+    pending.push({...frozen,editTicket});
+   }catch(error){
+    if(editTicket)edits.release(editTicket);
+    skipped.push({recordId:row.id,reason:error.message});
+   }
+  }
   if(dead||e!==epoch){for(const item of pending)if(item.editTicket)edits?.release(item.editTicket);return;}prepared=pending;state.range={total:rows.length,processable:pending.length,skipped};update();
-  const quote=pending.length?await api.estimate({rows:pending.map(p=>p.wire),skipped,model,maxOutputTokens:1024}):{status:'unavailable',reason:'当前范围没有可优化的提示词'};
-   if(dead||e!==epoch)return;prepared=pending;state.range={total:rows.length,processable:pending.length,skipped};state.quote=quote;
+  const quote=pending.length?await api.estimate({rows:pending.map(p=>p.wire),skipped,model,maxOutputTokens:pending[0].wire.maxOutputTokens}):{status:'unavailable',reason:skipped.find(r=>r.reason.includes('时长'))?.reason||'当前范围没有可优化的提示词'};
+   if(dead||e!==epoch){for(const item of pending)if(item.editTicket)edits.release(item.editTicket);return;}prepared=pending;state.range={total:rows.length,processable:pending.length,skipped};state.quote=quote;
    setUnknownRequests(quote.unknownRequests||[...items.values()].filter(i=>i.status==='unknown').map(i=>({requestId:i.requestId,target:(i.frozen?.wire||i.snapshot)?.target,model:(i.frozen?.wire||i.snapshot)?.model})));
   }catch(error){if(!dead&&e===epoch){state.error=error.message||String(error);state.quote={status:'unavailable',reason:state.error};}}
   finally{if(e===epoch){estimateEpoch=null;update();}}
@@ -71,7 +96,10 @@ export function createOptimizationController({getTable,identity,revisions,persis
   const currentIds=new Set((value.rows||[]).map(row=>row.requestId));for(const id of items.keys())if(!currentIds.has(id)){if(items.get(id).editTicket)edits?.release(items.get(id).editTicket);items.delete(id);}
   if(!state.draftActive||!prepared.length)setUnknownRequests(value.unknownRequests||[...(state.unknownRequests||[]),...(value.rows||[]).filter(r=>r.status==='unknown').map(r=>({requestId:r.requestId,batchId:value.batchId,target:r.snapshot.target,model:r.snapshot.model}))]);
   for(const row of value.rows||[]){let item=items.get(row.requestId);if(!item){item={...row};items.set(row.requestId,item);}if(item.frozen&&(row.snapshot?.snapshotDigest!==item.frozen.wire.snapshotDigest||canonical(row.snapshot.target)!==canonical(item.frozen.wire.target))){item.status='unknown';item.error='回执与冻结输入身份不一致';if(item.editTicket)edits?.release(item.editTicket);continue;}Object.assign(item,row);item.applied=Boolean(item.applied||getAppliedRequestIds(value.batchId).includes(row.requestId));
-   if(row.suggestion&&item.frozen){try{item.suggestion={...row.suggestion,...restoreSuggestion(item.frozen,row.suggestion.text,{status:row.status==='succeeded'?'completed':'incomplete'})};}catch(e){item.suggestion={...row.suggestion,status:'invalid',reason:e.message};}}
+   if(row.suggestion&&item.frozen&&row.suggestion.status!=='invalid'){try{
+    const options=item.frozen.wire.rewrite,review=row.suggestion.rewrite;
+    if(options&&(!review||review.version!==1||!Array.isArray(review.added_details)||!Array.isArray(review.warnings)))throw new Error('缺少提示词审阅回执，结果未应用');
+    item.suggestion={...row.suggestion,...restoreSuggestion(item.frozen,row.suggestion.text,{status:row.status==='succeeded'?'completed':'incomplete'})};}catch(e){item.suggestion={...row.suggestion,status:'invalid',reason:e.message};}}
   }update();
  }
  async function tick(){
@@ -127,10 +155,21 @@ export function createOptimizationController({getTable,identity,revisions,persis
    if(error?.message!=='找不到优化任务'&&!(error?.status===404&&error?.code==='record_not_found'))throw error;
    missingBatch=true;requiresContinue=true;throw new Error('暂未查到原批次，可能仍在预检；请继续查询，或明确封存原批次后重新估算。');
   }missingBatch=false;if(dead||edits&&!edits.can(recoveryTicket))throw new Error('恢复期间工作流或输入已变化，原结果仅供查看');requiresContinue=true;
-  const restored=value.rows?.[0]?.snapshot;if(restored){state.model=restored.model;state.requirements=restored.requirements??state.requirements;}
+  const restored=value.rows?.[0]?.snapshot;
+  if(restored){
+   state.model=restored.model;
+   if(restored.rewrite&&!preferences.rewrite?.template){
+    state.rewrite={template:'minimax-'+restored.rewrite.strength};
+    for(const key of ['task','duration']){
+     const first=restored.rewrite[key];
+     if(first!==undefined&&value.rows.every(row=>row.snapshot.rewrite?.[key]===first))state.rewrite[key]=first;
+    }
+    state.requirements=restored.requirements;
+   }
+  }
   const skipped=value.preflightSkipped||[];
   state.range={total:value.rows.length+skipped.length,processable:value.rows.length,skipped};
-  for(const row of value.rows||[]){if(items.has(row.requestId))continue;let frozen,editTicket;try{const s=row.snapshot,nonce=s.input.protected_tokens[0]?.match(/^⟦DAE_REF_(.+)_\d+⟧$/)?.[1];const entry={stamp:inspectTarget(getTable(),s.target.recordId,s.target.fieldId).stamp,revision:s.revision,requestSeq:s.requestSeq},temporary=edits?new OptimizationRevisions({[revisions.key(s.target.recordId,s.target.fieldId)]:entry}):revisions;frozen=await freezeSnapshot(getTable(),s.target,temporary,{model:s.model,requirements:s.requirements,maxOutputTokens:s.maxOutputTokens,...(nonce?{nonce}:{})});if(frozen.wire.snapshotDigest!==s.snapshotDigest)frozen=null;else if(dead||edits&&!edits.can(recoveryTicket))frozen=null;else{revisions.merge(temporary.serialize());editTicket=edits?.begin(s.target,row.requestId);}}catch{}items.set(row.requestId,{...row,frozen,editTicket});}
+  for(const row of value.rows||[]){if(items.has(row.requestId))continue;let frozen,editTicket;try{const s=row.snapshot,nonce=s.input.protected_tokens[0]?.match(/^⟦DAE_REF_(.+)_\d+⟧$/)?.[1];const entry={stamp:inspectTarget(getTable(),s.target.recordId,s.target.fieldId).stamp,revision:s.revision,requestSeq:s.requestSeq},temporary=edits?new OptimizationRevisions({[revisions.key(s.target.recordId,s.target.fieldId)]:entry}):revisions;frozen=await freezeSnapshot(getTable(),s.target,temporary,{model:s.model,requirements:s.requirements,restoredPurpose:s.purpose,restoredRewrite:s.rewrite,maxOutputTokens:s.maxOutputTokens,...(nonce?{nonce}:{})});if(frozen.wire.snapshotDigest!==s.snapshotDigest)frozen=null;else if(dead||edits&&!edits.can(recoveryTicket))frozen=null;else{revisions.merge(temporary.serialize());editTicket=edits?.begin(s.target,row.requestId);}}catch{}items.set(row.requestId,{...row,frozen,editTicket});}
   ingest(value);schedule();
   }finally{if(recoveryTicket)edits?.release(recoveryTicket);}
  },'recover');}
@@ -146,9 +185,32 @@ export function createOptimizationController({getTable,identity,revisions,persis
   if(providerLocked()){state.error='任务进行中，请先停止剩余行再切换服务或模型';update();return false;}
   if(!canSubmitModel(modelCatalog.get(id))){state.error='模型不可用，请重新检测。';update();return false;}
     state.draftActive=true;state.model=id;state.quote=null;releasePrepared();continuationQuoteId=null;epoch++;state.error='';
-  onPreferences({model:id,requirements:state.requirements});update();void loadCapabilities();return true;
+  onPreferences({rewrite:state.rewrite,model:id,requirements:state.requirements});update();void loadCapabilities();return true;
  }
- const controller={getState:()=>state,subscribe(fn){listeners.add(fn);fn(state);return()=>listeners.delete(fn);},setRequirements(text){if(providerLocked())return false;state.draftActive=true;state.requirements=text;onPreferences({model:state.model,requirements:text});state.quote=null;epoch++;update();return true;},setModel,refreshModels:()=>loadCapabilities(true),
+ function columnTasks(){
+  if(scope!=='column')return [];
+  const table=getTable(),results=new Map(state.rows.map(row=>[row.recordId,row]));
+  return table.records.map((record,index)=>{
+   const result=results.get(record.id);
+   const name=record.name||'任务'+(index+1);
+   let text=result?.before;
+   if(!text||state.draftActive){
+    try{
+     const {segments,anchors}=inspectTarget(table,record.id,fieldId,{row:record});
+     let n=0;
+     text=segments.map(s=>s.type==='text'?s.text:'@'+anchors[n++].context.label).join('');
+    }catch(error){text=error.message;}
+   }
+   return {id:record.id,name,text,result};
+  });
+ }
+ const controller={columnTasks,getState:()=>state,subscribe(fn){listeners.add(fn);fn(state);return()=>listeners.delete(fn);},setRewrite(choice){
+  if(providerLocked())return false;
+  releasePrepared();continuationQuoteId=null;
+  state.rewrite=choice;
+  for(const item of items.values())if(!item.applied&&item.suggestion?.status==='valid')item.suggestion={...item.suggestion,status:'stale'};
+  return controller.setRequirements(state.requirements);
+ },setRequirements(text){if(providerLocked())return false;state.draftActive=true;state.requirements=text;onPreferences({rewrite:state.rewrite,model:state.model,requirements:text});state.quote=null;epoch++;update();return true;},setModel,refreshModels:()=>loadCapabilities(true),
  setProvider(provider){
   const models=modelCatalog.snapshot({family:'optimization'}).filter(model=>!['qwen-image-2.1-pe','qwen3.8-27b-w4a8'].includes(model.id)),selected=models.find(model=>model.provider===provider&&model.selectable)||models.find(model=>model.provider===provider);
   if(!selected){state.error='该服务提供方没有已声明的模型。';update();return false;}
@@ -203,7 +265,7 @@ export function attachPromptOptimization({node,graph,editor,getTable,identity,fe
  }};
  const closeView=()=>{clearInterval(visibilityTimer);visibilityTimer=null;popover?.close();popover=null;view?.destroy();view=null;};
  function obtain(target){hasAttemptedController=true;const key=JSON.stringify([target.scope,target.fieldId,target.recordId||'']);if(controllers.has(key))return controllers.get(key);
-  const controller=createOptimizationController({getTable,identity,revisions,persist,change:editor.change,edits,api,...target,instanceId,preferences:{model:defaultModel(),requirements:preferences().drafts?.[key]||saved().drafts?.[key]||''},onPreferences:value=>editor.change(table=>{table.meta||={};table.meta.studioOptimizationPreferences||={};table.meta.studioOptimizationPreferences.model=value.model;table.meta.studioOptimizationPreferences.drafts||={};table.meta.studioOptimizationPreferences.drafts[key]=value.requirements;},{group:'optimization-preferences:'+key}),isActive:()=>!dead&&node.graph===graph&&isActive(),persistIntent:ref=>{editor.change(table=>{table.meta||={};table.meta.studioOptimizationRequests||=[];table.meta.studioOptimizationRequests.push(structuredClone(ref));},{group:'optimization-submit:'+ref.batchId});references.set(ref.batchId,{...ref,...ref.range});},onMissingBatch:batchId=>references.delete(batchId),getAppliedRequestIds:batchId=>getTable().records.flatMap(row=>Object.values(row.meta?.studioOptimizationResults||{}).filter(ref=>ref.batchId===batchId).map(ref=>ref.requestId)),onBatch:(batchId,range)=>references.set(batchId,{...references.get(batchId),batchId,...range})});controllers.set(key,controller);
+  const controller=createOptimizationController({getTable,identity,revisions,persist,change:editor.change,edits,api,...target,instanceId,preferences:{rewrite:preferences().rewrites?.[key],model:defaultModel(),requirements:preferences().drafts?.[key]??saved().drafts?.[key]??''},onPreferences:value=>editor.change(table=>{table.meta||={};table.meta.studioOptimizationPreferences||={};table.meta.studioOptimizationPreferences.model=value.model;table.meta.studioOptimizationPreferences.rewrites||={};table.meta.studioOptimizationPreferences.rewrites[key]=structuredClone(value.rewrite);table.meta.studioOptimizationPreferences.drafts||={};table.meta.studioOptimizationPreferences.drafts[key]=value.requirements;},{group:'optimization-preferences:'+key}),isActive:()=>!dead&&node.graph===graph&&isActive(),persistIntent:ref=>{editor.change(table=>{table.meta||={};table.meta.studioOptimizationRequests||=[];table.meta.studioOptimizationRequests.push(structuredClone(ref));},{group:'optimization-submit:'+ref.batchId});references.set(ref.batchId,{...ref,...ref.range});},onMissingBatch:batchId=>references.delete(batchId),getAppliedRequestIds:batchId=>getTable().records.flatMap(row=>Object.values(row.meta?.studioOptimizationResults||{}).filter(ref=>ref.batchId===batchId).map(ref=>ref.requestId)),onBatch:(batchId,range)=>references.set(batchId,{...references.get(batchId),batchId,...range})});controllers.set(key,controller);
   const last=[...references.values()].filter(b=>b.scope===target.scope&&b.fieldId===target.fieldId&&b.recordId===target.recordId).at(-1);if(last){if(last.references)controller.restoreIntent(last);void controller.recover(last.batchId);}return controller;
  }
  editor.openPromptOptimization=target=>{
@@ -223,17 +285,40 @@ export function attachPromptOptimization({node,graph,editor,getTable,identity,fe
    return anchor;
   };
   const initial=resolveAnchor();if(!initial)return;
-  popover=createSettingsPopover(initial,'优化'+field.name,()=>{clearInterval(visibilityTimer);visibilityTimer=null;view?.destroy();view=null;popover=null;},{placement:'prefer-above',onEscape:()=>view?.closeNested?.(),resolveAnchor});
+  const titleSpace=editor.panelContext?.()?.getViewport?.()?32:0;
+  const aboveBoundary=r=>{
+   const header=ownerRoot.querySelector?.('th[data-column]')?.getBoundingClientRect();
+   const viewport=editor.panelContext?.()?.getViewport?.();
+   return {top:Math.min(r.top,header?.height?header.top-titleSpace:r.top,innerHeight),ceiling:Math.max(0,viewport?.top||0)};
+  };
+  popover=createSettingsPopover(initial,'优化'+field.name,()=>{clearInterval(visibilityTimer);visibilityTimer=null;view?.destroy();view=null;popover=null;},{placement:'above',aboveBoundary,onEscape:()=>view?.closeNested?.(),resolveAnchor});
   visibilityTimer=setInterval(()=>{if(dead||node.graph!==graph||!isActive()){closeView();for(const c of controllers.values())c.pause();}else popover?.reposition();},200);
-  if(field.readonly){const source=describeTableSource(node,getTable(),field.id);view=createOptimizationSourceView({container:popover.root,source,onLocate:()=>{closeView();focusTableSource(node,source);}});return;}
-  const controller=obtain(target);controller.observe();view=createOptimizationComposer({controller,container:popover.root,fieldName:field.name});
+  // Make room once on open. Later zoom and pan remain under user control.
+  const reveal=()=>{
+   const context=editor.panelContext?.(),viewport=context?.getViewport?.();
+   if(!viewport||!context.panBy)return;
+   const r=initial.getBoundingClientRect(),{top,ceiling}=aboveBoundary(r);
+   const scale=initial.offsetWidth?r.width/initial.offsetWidth:1;
+   // Measure unconstrained content and leave the header above the canvas dock.
+   popover.root.style.maxHeight='none';
+   popover.root.style.paddingBlock='';
+   const headerHeight=ownerRoot.querySelector?.('th[data-column]')?.getBoundingClientRect().height||r.height;
+   const desired=Math.min(viewport.bottom-headerHeight-titleSpace-112,ceiling+16+popover.root.offsetHeight*scale);
+   popover.reposition();
+   if(desired>top){context.panBy(0,top-desired);popover?.reposition();}
+  };
+  if(field.readonly){const source=describeTableSource(node,getTable(),field.id);view=createOptimizationSourceView({container:popover.root,source,onLocate:()=>{closeView();focusTableSource(node,source);}});reveal();return;}
+  const controller=obtain(target);controller.observe();view=createOptimizationComposer({controller,container:popover.root,fieldName:field.name});reveal();
   if(!controller.getState().quote&&!controller.getState().batchId)void controller.estimate();
  };
 
  editor.promptOptimizationEstimate=async target=>{
   const table=getTable(),rows=target.scope==='cell'?table.records.filter(r=>r.id===target.recordId):table.records,temporary=new OptimizationRevisions(revisions.serialize()),frozen=[],skipped=[];
-  for(const row of rows)try{frozen.push((await freezeSnapshot(table,{...identity,recordId:row.id,fieldId:target.fieldId},temporary,{begin:true,model:defaultModel(),requirements:preferences().drafts?.[JSON.stringify([target.scope,target.fieldId,target.recordId||''])]||''})).wire);}catch(e){skipped.push({recordId:row.id,reason:e.message});}
-  return api.estimate({rows:frozen,skipped,model:defaultModel(),maxOutputTokens:1024});
+  const key=JSON.stringify([target.scope,target.fieldId,target.recordId||'']);
+  const choice=preferences().rewrites?.[key]||{};
+  const rewrite={...choice,template:scopeProfile(table,target,choice).template};
+  for(const row of rows)try{frozen.push((await freezeSnapshot(table,{...identity,recordId:row.id,fieldId:target.fieldId},temporary,{begin:true,model:defaultModel(),rewrite,requirements:savedRequirements(preferences().drafts?.[key]??saved().drafts?.[key])})).wire);}catch(e){skipped.push({recordId:row.id,reason:e.message});}
+  return api.estimate({rows:frozen,skipped,model:defaultModel(),maxOutputTokens:frozen[0]?.maxOutputTokens??1024});
  };
  void api.query({target:identity},{localOnly:true}).then(result=>{if(dead)return;for(const item of result.batches||[]){
   // A late discovery is not an edit. Keep existing stable query references;

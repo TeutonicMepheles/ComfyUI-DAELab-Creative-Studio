@@ -1,3 +1,4 @@
+@import "./prompt_task_rail.css";
 .dae-ui.generation-settings-popover.prompt-opt-popover{position:fixed;z-index:10020;box-sizing:border-box;width:480px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;padding:16px;border:1px solid #555;border-radius:16px;background:var(--dae-surface-low,#1c1c1c);color:var(--dae-text,#ededed);box-shadow:0 8px 20px #0004;font-family:var(--dae-font-family,sans-serif);font-size:14px;display:flex;flex-direction:column;gap:16px}
 .prompt-opt-popover [hidden]{display:none!important}
 .prompt-opt-popover p{margin:0;line-height:1.6}
@@ -14,11 +15,11 @@
 .opt-progress>div{height:100%;background:#b8c4ff;border-radius:8px;transition:width .2s}
 .opt-footer{padding-top:10px;border-top:1px solid var(--dae-border,#444);min-height:36px;flex-wrap:wrap}
 .opt-actions{display:flex;gap:8px;align-items:center}
-.dae-ui .opt-composer button.opt-icon{box-sizing:border-box;display:inline-flex;justify-content:center;align-items:center;flex:none;width:36px;height:36px;min-width:36px;padding:0;border:0;border-radius:50%;background:#303030;color:#ededed}
+.dae-ui .opt-composer button.opt-icon{box-sizing:border-box;display:inline-flex;justify-content:center;align-items:center;flex:none;width:36px;height:36px;min-width:36px;min-height:36px;padding:0!important;border:0;border-radius:50%;background:#303030;color:#ededed}
 .dae-ui .opt-composer button.opt-icon[data-primary],.dae-ui .opt-composer button.opt-stop{background:var(--dae-accent,#b8c4ff);color:var(--dae-text-on-accent,#222e61)}
 .opt-icon .dae-table-icon{width:18px;height:18px}
 .opt-stop>span{width:14px;height:14px;border-radius:2px;background:currentColor}
-.dae-ui .opt-composer button.opt-apply{height:36px;padding:0 18px;display:flex;gap:8px;align-items:center;white-space:nowrap;background:var(--dae-accent,#b8c4ff);color:var(--dae-text-on-accent,#222e61);border:0;border-radius:999px;font-size:14px}
+.dae-ui .opt-composer button.opt-apply{height:36px;min-height:36px;padding:0 18px!important;display:flex;gap:8px;align-items:center;white-space:nowrap;background:var(--dae-accent,#b8c4ff);color:var(--dae-text-on-accent,#222e61);border:0;border-radius:999px;font-size:14px}
 .opt-apply .dae-table-icon{width:18px;height:18px}
 .opt-model-area{position:relative;min-width:0}
 .dae-ui .opt-composer button.opt-model{height:36px;max-width:100%;display:flex;align-items:center;gap:7px;padding:6px;border:0;border-radius:8px;background:transparent;color:var(--dae-text-muted,#b5b5b5);font:400 14px/1.5 var(--dae-font-family,sans-serif)}
@@ -27,7 +28,7 @@
 .opt-logo{display:inline-block;flex:none;width:18px;height:18px;background:currentColor;mask:var(--model-logo) center/contain no-repeat}
 .opt-model-source{flex:none;border-radius:999px;padding:2px 7px;font-size:11px;background:color-mix(in srgb,currentColor 14%,transparent);color:var(--dae-info,#b8c4ff)}
 .opt-model-source[data-source=local]{color:var(--dae-success,#a2d5ba)}
-.dae-ui .opt-composer button.opt-start.opt-icon{width:auto;min-width:100px;gap:8px;padding:0 16px;border-radius:999px;font-size:14px}
+.dae-ui .opt-composer button.opt-start.opt-icon{width:auto;min-width:100px;gap:8px;padding:0 16px!important;border-radius:999px;font-size:14px}
 .opt-actions{margin-left:auto}
 .opt-model-menu{position:absolute;bottom:calc(100% + 12px);left:0;box-sizing:border-box;width:320px;max-width:min(calc(100vw - 58px),100cqw);padding:14px;display:flex;flex-direction:column;gap:8px;background:#222;border:1px solid #909090;border-radius:16px;box-shadow:0 8px 20px #0004;z-index:1}
 .dae-ui .opt-composer button.opt-model-option{display:flex;align-items:center;gap:10px;min-height:48px;text-align:left;padding:10px;border:2px solid transparent;border-radius:10px;background:transparent;color:#ededed;font-size:14px}
@@ -60,8 +61,20 @@
 .dae-ui .opt-composer .opt-key-actions button{width:auto;min-height:36px;padding:8px 12px;border-radius:8px;background:#303030;white-space:nowrap}
 .opt-key-panel .opt-muted{overflow-wrap:anywhere}@media(prefers-reduced-motion:reduce){.opt-progress>div{transition:none}}
 .dae-ui .opt-composer .opt-preview{user-select:text;overflow-wrap:anywhere}
-.dae-ui.prompt-opt-popover .opt-composer .opt-switch{margin-right:auto;flex:none;width:auto;white-space:nowrap;padding:4px 8px;background:transparent;color:var(--dae-primary,#b8c4ff);font-size:13px}
-.dae-ui .opt-composer .opt-switch:hover{background:var(--dae-surface-high,#303030)}
-.dae-ui .opt-composer .opt-head>span:first-child{flex:none}
 .dae-ui .opt-composer .opt-head>.opt-muted{min-width:0;overflow-wrap:anywhere}
 .dae-ui.prompt-opt-popover .opt-composer .opt-actions button[data-primary=true]:enabled:hover{background:color-mix(in srgb,var(--dae-accent,#b8c4ff) 88%,white);color:var(--dae-text-on-accent,#222e61)}
+
+.opt-rewrite{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:8px}
+.opt-rewrite>.opt-time{grid-column:1/-1}
+.dae-ui.prompt-opt-popover .opt-rewrite :is(select,input){min-width:0;width:100%;margin:0;font:inherit;color:inherit;background:var(--dae-surface-low,#222);color-scheme:dark}
+.opt-composer:has(.opt-rewrite:not([hidden])) textarea.opt-requirements:not(.opt-preview){height:100px;min-height:76px}
+@container (max-width:345px){.opt-rewrite{grid-template-columns:minmax(0,1fr)}}
+.dae-ui.prompt-opt-popover .opt-rewrite .opt-time{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;margin:0 0 0 6px;gap:6px;white-space:nowrap}
+.dae-ui.generation-settings-popover.prompt-opt-popover.opt-column{width:540px}
+.opt-composer .opt-original{box-sizing:border-box;flex:none;width:100%;height:72px;resize:none;overflow:auto;scrollbar-width:thin;padding:8px 10px;border-radius:10px;background:var(--dae-surface,#262626);color:var(--dae-text,#eee);border:0;font:inherit}
+.opt-composer .opt-head{flex-wrap:wrap;gap:6px}
+.opt-composer .opt-head>.opt-muted{margin-left:auto}
+.opt-composer .llm-io-task-rail{min-width:0}
+.opt-composer .llm-io-task-rail button{margin:0;white-space:nowrap}
+.dae-ui.prompt-opt-popover .opt-purposes{align-self:flex-start;max-width:100%;box-sizing:border-box;flex-wrap:wrap}
+.dae-ui .opt-composer .opt-review-details{flex:none;max-height:6em;overflow:auto;scrollbar-width:thin;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;color:var(--dae-text-muted,#bbb);font-size:13px;line-height:1.5}

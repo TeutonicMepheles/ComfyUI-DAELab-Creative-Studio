@@ -105,3 +105,12 @@ test('missing instance identity is treated as independent, never merged by asset
  assert.equal(out.assets.length,2);
  assert.equal(out.deduplicated,0);
 });
+
+test('generation history materializes each draw separately, including repeated kinds',()=>{
+ const table=fixture();
+ table.records[0].values.result=[asset('r1','image'),asset('r2','image'),asset('r3','video'),asset('r4','video')];
+ const out=generationMaterials(table,'result');
+ assert.deepEqual(out.outputGroups.map(g=>g.assetIndexes),[[0],[1],[2],[3]]);
+ assert.equal(new Set(out.outputGroups.map(g=>g.label)).size,4);
+ assert.ok(out.outputGroups.every(g=>g.count===1));
+});

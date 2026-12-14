@@ -43,6 +43,9 @@ class StudioConstructionTests(unittest.TestCase):
         fixtures, manifest = verified_inputs(FIXTURES)
         snapshots, sources = freeze_table(fixtures)
         self.assertIn('frontend/src/features/prompt/prompt_optimization_model.mjs', sources)
+        for stem in ('table_rewrite', 'rewrite_templates', 'text_templates'):
+            filename = f'frontend/src/features/prompt/{stem}.ts'
+            self.assertEqual(sources[filename], file_hash(ROOT / filename))
         self.assertEqual(set(snapshots), {'LOCAL-TEXT-002', 'LOCAL-TEXT-003'})
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

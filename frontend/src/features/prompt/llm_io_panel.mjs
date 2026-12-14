@@ -1,10 +1,11 @@
+import {taskRail as bindTaskRail} from './prompt_task_rail.js';
 import {REWRITE_TEMPLATES,REWRITE_TASKS,rewriteOptions,rewriteTemplateId} from './rewrite_templates.js';
 import {modelSourceBadge,modelSourceKind} from '../models/source_badge.js';
 import {generationInputDigest} from '../generation/generation_session.js';
 import {ensureIdentity} from './prompt_optimization_model.mjs';
 import {assertBusinessService,businessJson} from '../../contracts/business.js';
 import {snapshotJson} from '../../contracts/json_snapshot.js';
-import {createTableButton} from '../../ui/table_controls.mjs';
+import {createTableButton,tableIcon} from '../../ui/table_controls.mjs';
 
 import {availableModes} from './llm_io_model.mjs';
 import {slotRows,slotSignature,outputText,hasTableInput,optimizationPurpose} from './llm_slot_model.mjs';
@@ -56,7 +57,8 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
         message='';
     }
     // Defer busy rendering until the shared async button has captured its idle state.
-    const recover=createTableButton('恢复原结果',()=>Promise.resolve().then(recoverProposal));root.append(recover);
+    const recover=createTableButton('恢复原结果',()=>Promise.resolve().then(recoverProposal));tableIcon(recover,'arrow-go-back-line','恢复原结果');
+    recover.classList.add('llm-recover');run.before(recover);
     const sourceSection=source.closest('.llm-style-source');source.placeholder='输入原始文字，或连接文本节点';
     const imageSection=make('section','llm-style-section llm-style-image-source'),imageBox=make('div','llm-style-image-upload'),image=make('img','llm-style-image-preview'),imageText=make('span','llm-style-image-text','通过 Slot 连接参考图片');
     imageSection.append(make('span','llm-style-label','参考图片'),imageBox);imageBox.append(image,imageText);sourceSection.after(imageSection);materialHint.parentElement.hidden=true;
@@ -93,8 +95,9 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
     function refreshModelOptions(){rebuildModelOptions();syncSourceBadge(saved().model);const current=logicalModel(saved().model);for(const option of select.children||select.options||[]){const model=models.find(item=>item.id===option.value);if(model)updateModelOption(option,modelCatalog.get(model.id));}const model=models.find(item=>item.id===current);select.disabled=!model;const status=model&&modelCatalog.get(current);if(status?.checking)select.setAttribute('aria-busy','true');else select.removeAttribute('aria-busy');}
     rebuildModelOptions();
     const generationTask=createLLMTask();
-    const taskRail=make('div','llm-io-task-rail');taskRail.setAttribute('role','tablist');taskRail.setAttribute('aria-label','优化任务');root.append(taskRail);
-    let selectedId='',railStamp='';
+    const taskRail=make('div','llm-io-task-rail');root.append(taskRail);
+    let selectedId='';
+    const updateRail=bindTaskRail(taskRail,createTableButton,id=>{selectedId=id;render();});
     let busy=false,disposed=false,message='',task=[],lastInput='',proposalTicket=null,stagedProposal=null;
     const review=make('section','llm-rewrite-review'),reviewOriginal=make('textarea','llm-rewrite-original'),reviewText=make('textarea',''),reviewDetails=make('div','llm-rewrite-details');reviewOriginal.readOnly=true;reviewOriginal.setAttribute('aria-label','审阅原文');reviewText.readOnly=true;reviewText.setAttribute('aria-label','待确认提示词');
     const accept=createTableButton('同意更改',()=>{if(stagedProposal){publishResult(stagedProposal);stagedProposal=null;render();}});
@@ -127,18 +130,10 @@ export function bindIOPanel({node,nativeDocument=null,checkLocalTextModels,root,
         if(tabs)setProperty(tabs,'hidden',videoPurpose);
         if(!rows.some(row=>row.id===selectedId))selectedId=rows[0]?.id||'';
         const selectedRow=rows.find(row=>row.id===selectedId);
-        const nextRailStamp=JSON.stringify([rows.map(row=>[row.id,row.name,row.text]),selectedId]);
         const showTasks=rows.length>1||tableInput&&rows.length>0;
         setProperty(taskRail,'hidden',!showTasks);
         toggleClass(root,'has-task-list',showTasks);
-        if(nextRailStamp!==railStamp){
-            railStamp=nextRailStamp;taskRail.replaceChildren();
-            for(const [index,row] of rows.entries()){
-                const item=createTableButton('',()=>{selectedId=row.id;render();});item.setAttribute('role','tab');item.setAttribute('aria-selected',String(row.id===selectedId));
-                item.append(make('span','llm-io-task-number',String(index+1)),make('span','llm-io-task-text',row.name||`任务${index+1}`),make('small','llm-io-task-preview',row.text||'参考图片'));
-                item.title=row.text||row.name||'参考图片';taskRail.append(item);
-            }
-        }
+        updateRail(rows,selectedId);
         if(inputKey!==lastInput||forcedMode&&saved().mode!==forcedMode){
             const next=snapshotJson(saved());
             const linkedInstructions=[...new Set(rows.map(r=>r.instruction).filter(Boolean))].join('\n\n');

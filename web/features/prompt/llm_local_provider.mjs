@@ -1,3 +1,4 @@
+import {imageExpansionRule} from './rewrite_templates.js';
 import {businessFetch,businessAuth} from '../../contracts/business.js';
 // Only spoken text is protected here; quotations on signs or props remain scene text.
 function spokenLines(source){
@@ -39,6 +40,11 @@ export async function optimizeRow(row,mode,instruction,{fetcher=businessFetch,mo
         const response=await fetcher(url);if(!response.ok)throw new Error('参考图片读取失败');
         const blob=await response.blob();if(blob.size>8*1024*1024)throw new Error('参考图片超过 8 MB');
         imageDataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('参考图片读取失败'));reader.readAsDataURL(blob);});
+    }
+    if(mode==='polish'&&purpose==='image'&&rewrite?.strength==='expand'){
+        const rule=imageExpansionRule(rewrite.task);
+        const combined=[rule,instruction].filter(Boolean).join('\n');
+        if(rule&&combined.length<=4000)instruction=combined;
     }
     const lines=mode==='polish'&&purpose==='video-minimax'?spokenLines(row.text||''):[];
     if(lines.length){

@@ -7,6 +7,49 @@ from backend.providers.native_27b import official_nonthinking_prompt
 
 
 class RewriteTests(unittest.TestCase):
+    def test_exact_chinese_dialogue_is_tagged_only_in_a_unique_attributed_shot(self):
+        data = self.data()
+        data['source'] = '一位女孩停下脚步，回头说：“我们到了。”'
+        def response(scene, sound='N/A'):
+            return self.response({'integrated_multimodal_description': '[Shot 1] '+scene,
+                                  'overall_soundscape': sound, 'non_diegetic_music': 'N/A'})
+        scene = '一位女孩停下脚步，随后回头说：“我们到了。”'
+        text, _ = checked_result(response(scene), data)
+        self.assertIn('随后回头说：<d>[Chinese]我们到了。</d>', text)
+        self.assertNotIn('(S1)', text)
+        for bad in ('女孩回头。', '女孩回头说：“我们走了。”', '女孩说：“我们到了”',
+                    '标牌写着：“我们到了。”', scene + scene, scene + '她又说：“你好。”',
+                    '女孩回头说：<d>[Chinese]她到了。</d>', '我们到了。' + scene):
+            with self.subTest(bad=bad), self.assertRaises(InvalidInput):
+                checked_result(response(bad), data)
+        with self.assertRaises(InvalidInput):
+            checked_result(response('女孩回头。', scene), data)
+        for other in ('她说：“Here we are.”', '她说：“我们到了。”他答：“欢迎。”'):
+            with self.assertRaises(InvalidInput):
+                checked_result(response(other), {**data, 'source':other})
+
+    def test_only_minimax_expansion_requests_visible_detail_and_flags_missing_review(self):
+        marker = '不能只把原文拆分到模板字段'
+        for task in ('text2video', 'reference', 'singleImage2video', 'frames2video', 'lastImage2video'):
+            system = instructions(self.data(task, 'expand', duration=5))
+            self.assertIn(marker, system)
+            self.assertIn('用户禁止增补', system)
+            self.assertIn('不根据动态引用', system)
+            self.assertNotIn(marker, instructions(self.data(task, 'faithful', duration=5)))
+        self.assertNotIn(marker, instructions(self.data('text2image', 'expand')))
+        data = self.data('text2video', 'expand')
+        _, review = checked_result(self.response(), data)
+        warnings = review['rewrite']['warnings']
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('未报告新增细节', warnings[0])
+        response = json.loads(self.response())
+        response['warnings'] = warnings
+        _, again = checked_result(json.dumps(response), data)
+        self.assertEqual(again, review)
+        for raw, config in [(self.response(), self.data()), (self.response('cat'), self.data('text2image','expand')),
+                            (self.response(added=['Soft light']), data)]:
+            self.assertEqual(checked_result(raw, config)[1]['rewrite']['warnings'], [])
+
     def data(self, task='text2video', strength='faithful', **kwargs):
         return {'purpose': 'image' if task in ('text2image', 'image-edit') else 'video-minimax',
                 'source': 'A cat.', 'rewrite': {'version': 1, 'strength': strength, 'task': task, **kwargs}}

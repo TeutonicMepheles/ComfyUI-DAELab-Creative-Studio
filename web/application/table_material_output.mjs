@@ -118,8 +118,11 @@ export function generationMaterials(table,fieldId,recordId=null){
         const count=group.assetIndexes.length+group.textIndexes.length;return count?[{...group,count}]:[];
     });
     const outputGroups=rowGroups.flatMap(group=>kinds.flatMap(kind=>{
-        const assetIndexes=group.assetIndexes.filter(index=>plan.assets[index]?.kind===kind),textIndexes=kind==='text'?group.textIndexes:[],count=assetIndexes.length+textIndexes.length;
-        return count?[{kind,label:`${group.label} · ${labels[kind]}`,count,assetIndexes,textIndexes}]:[];
+        const indexes=kind==='text'?group.textIndexes:group.assetIndexes.filter(index=>plan.assets[index]?.kind===kind);
+        return indexes.map((index,position)=>({
+            kind,label:`${group.label} · ${labels[kind]}`+(indexes.length>1?' · '+(position+1):''),
+            count:1,assetIndexes:kind==='text'?[]:[index],textIndexes:kind==='text'?[index]:[],
+        }));
     }));
     return {...plan,groups:rowGroups.map(({label,count})=>({label,count})),outputGroups};
 }

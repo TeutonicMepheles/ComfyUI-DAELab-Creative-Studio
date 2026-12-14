@@ -10,6 +10,10 @@ from backend.generation.service import GenerationService
 from backend.integrations.comfyui.services import CoreServices
 from backend.integrations.comfyui.comfy_video import authenticated_submission, _submission_auth
 from backend.providers.comfy_text import ComfyTextProvider, MODEL
+from backend.providers.optimization_contract import checked_table_result, validate_snapshot
+from backend.providers.prompt_rewrite import FIELDS, REF_FIELDS, RewriteResultError, instructions
+from backend.providers.qwen import qwen_request
+from backend.contracts.errors import InvalidInput
 from backend.providers.contracts import ProviderUnavailable, SubmissionUncertain
 from test_integration import Request
 from test_optimization import snapshot
@@ -17,6 +21,7 @@ from test_service import png
 
 
 class Transport:
+    output = 'A red cube slowly rotates.'
     def __init__(self): self.calls = []; self.error = None
     def models(self): return [MODEL]
     def require_auth(self):
@@ -26,7 +31,7 @@ class Transport:
     async def create(self, body):
         self.require_auth();self.calls.append((body, dict(_submission_auth.get())))
         if self.error: raise self.error
-        return {'id': 'resp_synthetic', 'status': 'completed', 'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': 'A red cube slowly rotates.'}]}],
+        return {'id': 'resp_synthetic', 'status': 'completed', 'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': self.output}]}],
                 'usage': {'input_tokens': 20, 'output_tokens': 8}}, {'actualCredits': .03}
     async def query(self, task_id): raise AssertionError('Completed requests must not be queried')
 
@@ -66,8 +71,94 @@ class ComfyTextTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.transport.calls),1)
 
     async def test_table_uses_same_provider_and_credit_estimate(self):
+        await self.check_table_result('valid')
+
+    async def test_unchanged_table_response_succeeds_with_usage(self):
+        self.transport.output = snapshot()['input']['prompt_text']
+        await self.check_table_result('unchanged')
+
+    def test_missing_reference_still_fails(self):
+        frozen = snapshot()
+        token = '⟦DAE_REF_example_0001⟧'
+        frozen['input'].update(prompt_text=token, protected_tokens=[token],
+                               reference_context=[{'token': token, 'kind': 'text', 'label': 'subject'}])
+        result = {'id': 'resp_bad', 'status': 'completed', 'output': [
+            {'type': 'message', 'content': [{'type': 'output_text', 'text': 'Missing token'}]}]}
+        observed = self.provider.observe(result, {}, {'input': {'entry': 'table', 'optimization': frozen}})
+        self.assertEqual(observed.error_code, 'protected_reference_violation')
+
+    @staticmethod
+    def template(task='reference', strength='expand', source='A red cube rotates.', **options):
+        s = snapshot()
+        s.update(purpose='video', requirements='', rewrite={'version': 1, 'strength': strength, 'task': task, **options})
+        s['input'].update(purpose='video', optimization_requirements='', prompt_text=source)
+        s['inputText'] = json.dumps(s['input'], ensure_ascii=False, separators=(',', ':'))
+        return s
+
+    @staticmethod
+    def structured(fields, body='A red cube rotates.', details=None):
+        sections = {field:'N/A' for field in fields}
+        sections['detailed_description' if fields == REF_FIELDS else fields[0]] = '[Shot 1] ' + body
+        return json.dumps({'prompt': sections, 'added_details': details or [], 'warnings': []}, ensure_ascii=False)
+
+    async def test_table_minimax_receipt_is_assembled_once_and_report_keeps_review(self):
+        s = self.template()
+        self.transport.output = self.structured(REF_FIELDS, 'A red cube rotates in soft light.', ['Soft light'])
+        row, quote = await self.check_table_result('valid', s)
+        system = self.transport.calls[0][0]['input'][0]['content'][0]['text']
+        self.assertTrue(system.startswith(instructions({'purpose':'video-minimax', 'rewrite':s['rewrite']})))
+        self.assertEqual(quote['inputTokens'], len(system.encode()) + len(s['inputText'].encode()) + 64)
+        self.assertIn('protected_tokens', system)
+        text = row['suggestion']['text']
+        self.assertEqual([line.split(':')[0] for line in text.splitlines()], list(REF_FIELDS))
+        self.assertIn('detailed_description: [Shot 1]', text)
+        self.assertEqual(row['suggestion']['rewrite']['added_details'], ['Soft light'])
+        recovered = await self.service._optimization_facade.query({'batchId':'batch'})
+        self.assertEqual(recovered['rows'][0]['suggestion'], row['suggestion'])
+        self.assertEqual(len(self.transport.calls), 1)
+
+    async def test_plain_text_cannot_bypass_table_template(self):
+        row, _ = await self.check_table_result('failed', self.template())
+        self.assertEqual(row['error'], 'rewrite_invalid_json')
+        self.assertNotIn('suggestion', row)
+
+    def test_local_request_uses_same_template_and_duration_and_rejects_wrong_task(self):
+        s = self.template('frames2video', duration=5)
+        request = qwen_request({'entry':'table','optimization':s})
+        self.assertIn('frames2video', request['system'])
+        self.assertIn('5 秒', request['system'])
+        text, review = checked_table_result(self.structured(FIELDS), s)
+        self.assertIn('5.00-second mark', text)
+        self.assertIn('未报告新增细节', review['rewrite']['warnings'][0])
+        for invalid in ({'task':'text2image'}, {'duration':None}, {'strength':'invent'}):
+            with self.assertRaises(InvalidInput):
+                validate_snapshot({**s, 'rewrite': {**s['rewrite'], **invalid}})
+        with self.assertRaises(ValueError):
+            validate_snapshot({**s, 'requirements':'different'})
+
+    async def test_unchanged_structured_expansion_does_not_claim_new_detail(self):
+        self.transport.output = self.structured(FIELDS)
+        s = self.template('text2video')
+        text, _ = checked_table_result(self.transport.output, s)
+        row, _ = await self.check_table_result('unchanged', self.template('text2video', source=text))
+        self.assertIn('正文未改动，本次未扩写。', row['suggestion']['rewrite']['warnings'])
+
+    def test_structured_references_remain_ordered_and_context_is_not_copied(self):
+        ref = '⟦DAE_REF_example_0001⟧'
+        s = self.template('reference', 'faithful', ref)
+        s['input'].update(protected_tokens=[ref], reference_context=[
+            {'token':ref, 'kind':'text', 'label':'对象', 'text':'河岸有两棵柳树'}])
+        s['inputText'] = json.dumps(s['input'], ensure_ascii=False, separators=(',', ':'))
+        validate_snapshot(s)
+        text, _ = checked_table_result(self.structured(REF_FIELDS, ref), s)
+        self.assertEqual(text.count(ref), 1)
+        for body in ('missing', ref + ref, ref + ' 河岸有两棵柳树', ref + ' @image_1'):
+            with self.assertRaises(RewriteResultError):
+                checked_table_result(self.structured(REF_FIELDS, body), s)
+
+    async def check_table_result(self, expected, frozen=None):
         facade=self.service._optimization_facade
-        s=snapshot();s['model']=MODEL
+        s=frozen or snapshot();s['model']=MODEL
         quote=await facade.estimate({'model':MODEL,'rows':[s]})
         self.assertEqual(quote['currency'],'credits');self.assertGreater(quote['budgetUpperCredits'],0)
         lease=await facade.lease({'target':{'documentId':'doc-1','tableId':'table-1'},'instanceId':'view'})
@@ -79,9 +170,14 @@ class ComfyTextTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call('advance',p)).status,200)
         await self.service.wait_idle()
         report=await facade.query({'batchId':'batch'})
+        if expected == 'failed':
+            self.assertEqual(report['rows'][0]['status'],'failed')
+            return report['rows'][0],quote
         self.assertEqual(report['rows'][0]['status'],'succeeded')
+        self.assertEqual(report['rows'][0]['suggestion']['status'], expected)
         self.assertEqual(report['rows'][0]['actualCredits'],.03)
         self.assertEqual(self.core.jobs.get('table-row')['provider'],'comfy-gpt-text')
+        return report['rows'][0],quote
 
     async def test_reference_image_becomes_typed_native_input_without_paths(self):
         prepared=self.provider.build({'entry':'canvas','mode':'reverse','source':'','instruction':'Describe.'},[{}],'reverse')

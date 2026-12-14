@@ -1,3 +1,4 @@
+import {tableRewriteInput} from './table_rewrite.js';
 import {effectivePrompt,columnValue,validateColumnPrompt,isColumnPrompt} from './table_prompt_template.mjs';
 import {validatePrompt,resolvePromptAsset} from './table_prompt_model.mjs';
 import {generationFrames,rowGenerationConfig} from '../generation/table_generation_model.mjs';
@@ -154,14 +155,18 @@ export class OptimizationRevisions{
  serialize(){return Object.fromEntries([...this.entries].map(([k,v])=>[k,{...v}]));}
 }
 
-export async function freezeSnapshot(table,target,revisions,{model=COMFY_GPT_MODEL,requirements='',maxOutputTokens=1024,begin=false,nonce=uuid().replaceAll('-','')}={}){
+export async function freezeSnapshot(table,target,revisions,{model=COMFY_GPT_MODEL,requirements='',rewrite,restoredPurpose,restoredRewrite,maxOutputTokens,begin=false,nonce=uuid().replaceAll('-','')}={}){
  const local=inspectTarget(table,target.recordId,target.fieldId),revision=(begin?revisions.begin(table,target.recordId,target.fieldId):revisions.current(table,target.recordId,target.fieldId));
  if(canonical(local.content).includes(`DAE_REF_${nonce}_`))throw new Error('保护标记与输入冲突');
  let n=0;const protected_tokens=[],reference_context=[],mapping=[];
  const prompt_text=local.segments.map(s=>{if(s.type==='text')return s.text;const token=`⟦DAE_REF_${nonce}_${String(++n).padStart(4,'0')}⟧`,anchor=local.anchors[n-1];protected_tokens.push(token);reference_context.push({token,...anchor.context});mapping.push({token,segment:anchor.segment});return token;}).join('');
- const req=requirements.trim()||DEFAULT_REQUIREMENTS;
- const input={purpose:local.purpose,optimization_requirements:req,prompt_text,protected_tokens,reference_context};
- const base={contractVersion:1,target:copy(target),revision:revision.revision,requestSeq:revision.requestSeq,model,requirements:req,purpose:local.purpose,instructionVersion:INSTRUCTION_VERSION,instructionDigest:INSTRUCTION_DIGEST,inputVersion:INPUT_VERSION,maxOutputTokens,input,inputText:JSON.stringify(input)};
+ const profile=rewrite&&tableRewriteInput(local.content.configs.map(c=>c.config),rewrite,requirements);
+ const purpose=restoredPurpose??profile?.purpose??local.purpose;
+ const options=restoredRewrite??profile?.rewrite;
+ const req=profile?.requirements??(options?requirements:requirements.trim()||DEFAULT_REQUIREMENTS);
+ maxOutputTokens??=options&&model===COMFY_GPT_MODEL?2048:1024;
+ const input={purpose,optimization_requirements:req,prompt_text,protected_tokens,reference_context};
+ const base={contractVersion:1,target:copy(target),revision:revision.revision,requestSeq:revision.requestSeq,model,requirements:req,purpose,...(options?{rewrite:copy(options)}:{}),instructionVersion:INSTRUCTION_VERSION,instructionDigest:INSTRUCTION_DIGEST,inputVersion:INPUT_VERSION,maxOutputTokens,input,inputText:JSON.stringify(input)};
  const snapshotDigest=await digest({content:local.content,...base});
  return {wire:{...base,snapshotDigest},local:{...local,mapping,display:displaySuggestion({wire:{input},local:{mapping}},prompt_text)}};
 }

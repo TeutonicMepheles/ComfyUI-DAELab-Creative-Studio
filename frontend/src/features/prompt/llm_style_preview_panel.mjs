@@ -10,7 +10,7 @@ import {createLLMModelPicker} from './llm_model_picker.js';
 
 export const STYLE_VARIANTS=Object.freeze([
     {id:'A',label:'A 紧凑单栏',width:420,height:610},
-    {id:'B',label:'B 文本生成',width:420,height:574},
+    {id:'B',label:'B 文本生成',width:540,height:574},
     {id:'C',label:'C 指令优先',width:460,height:610},
     {id:'D',label:'D 分步编辑',width:460,height:610},
     {id:'E',label:'E 对照审阅',width:700,height:610},
@@ -50,10 +50,11 @@ export function createLLMStylePanel(node,variant,{nativeDocument=null,checkLocal
     const button=(label,fn,primary=false)=>{const b=createTableButton(label,fn,primary);buttons.push(b);return b;};
     const top=el('div','llm-style-top');const badge=el('span','llm-style-badge',variant.id);top.append(badge,el('span','llm-style-caption',variant.label.slice(2)),el('span','llm-style-preview-tag','样式预览'));if(variant.id!=='B')root.append(top);
     const tabs=el('div','llm-style-modes');tabs.setAttribute('role','group');tabs.setAttribute('aria-label','处理方式');
+    if(variant.id==='B')tabs.classList.add('prompt-segments');
     const modes=variant.id==='B'?MODES.slice(0,2):MODES;
     const modeButtons=modes.map(([value,label])=>{const b=button(label,()=>{if(variant.id==='B')switchTarget('mode',value);else{write('mode',value);sync();}});b.dataset.mode=value;tabs.append(b);return b;});
     if(variant.id==='B'){
-        const purposes=el('div','dae-media-types llm-prompt-purpose');purposes.setAttribute('role','group');purposes.setAttribute('aria-label','提示词用途');
+        const purposes=el('div','dae-media-types llm-prompt-purpose prompt-segments');purposes.setAttribute('role','group');purposes.setAttribute('aria-label','提示词用途');
         for(const [value,label,glyph] of [['video','视频提示词','film-line'],['image','图片提示词','image-line']]){
             const b=button(label,()=>{if((saved().purpose||'video')!==value)switchTarget('purpose',value);});
             b.classList.add('dae-media-type');b.prepend(icon(glyph));b.title=label;b.dataset.purpose=value;purposes.append(b);
