@@ -32,8 +32,6 @@
 .dae-ui .prompt-opt-recovery{display:flex;flex-direction:column;gap:8px}
 .dae-ui .prompt-opt-warning,.dae-ui .prompt-opt-error{color:var(--dae-danger);font-size:12px}
 .dae-ui .prompt-opt-error{flex:none;padding:8px 16px;max-height:100px;overflow:auto}
-.dae-ui .prompt-opt-ack{display:flex;align-items:flex-start;gap:8px;font-size:12px}
-.dae-ui .prompt-opt-ack input{flex:none;min-width:18px;min-height:18px;accent-color:var(--dae-accent)}
 .dae-ui .prompt-opt-panel button:disabled{opacity:.45;cursor:default}
 .dae-ui .prompt-opt-panel :focus-visible{outline:2px solid var(--dae-focus);outline-offset:2px}
 @media(max-height:540px){.dae-ui.table-text-side[data-side-kind=optimization]{inset:12px 12px 12px auto;max-height:calc(100dvh - 24px)}.dae-ui .prompt-opt-scroll{padding:12px}.dae-ui .prompt-opt-footer{padding:8px 12px;gap:4px}}

@@ -68,14 +68,13 @@ export function createPromptOptimizationPanel({controller,container,renderPrompt
     const batchInfo=node('p',scroller,'','prompt-opt-hint');
     const rowList=node('div',scroller,undefined,'prompt-opt-results'),rowViews=new Map();
     const recovery=node('div',scroller,undefined,'prompt-opt-recovery');
-    const unknown=node('p',recovery,'提交结果未知，可能已经产生费用。查询原任务不会新建请求；重新优化会创建新的付费请求，可能重复计费。','prompt-opt-warning');
+    const localQuery=node('p',recovery,'DeepSeek 查询仅查看本地记录，无法取回丢失的远端响应。','prompt-opt-warning');
     const unknownDetails=node('details',recovery,undefined,'prompt-opt-skipped'),unknownTitle=node('summary',unknownDetails),unknownList=node('ul',unknownDetails);let unknownSignature='';
-    const acknowledge=node('label',recovery,undefined,'prompt-opt-ack'),ack=node('input',acknowledge);ack.type='checkbox';node('span',acknowledge,'我理解重新优化可能重复计费');ack.addEventListener('change',()=>render(state));
     const recoveryActions=node('div',recovery,undefined,'prompt-opt-actions');
     // Canvas buttons restore a captured disabled value in their promise finally.
     // Reconcile on the next task, after that wrapper settles, with current permissions.
     const run=async(method,...args)=>{if(composing&&['submit','estimate','retry','continue'].includes(method))return;localError='';try{await controller[method](...args);}catch(error){if(alive){localError=error?.message||String(error);render(controller.getState());}}finally{clearTimeout(settleTimer);settleTimer=setTimeout(()=>{if(alive)render(controller.getState());},0);}};
-    const recover=button('查询原任务',()=>run('recover')),resume=button('继续剩余行',()=>run('continue')),retry=button('重新优化（新请求）',()=>run('retry',{acknowledgeUnknown:ack.checked}));
+    const recover=button('查询原任务',()=>run('recover')),resume=button('继续剩余行',()=>run('continue')),retry=button('重新优化（新请求）',()=>run('retry',{acknowledgeUnknown:true}));
     const fence=button('封存原批次',()=>run('fenceOriginalBatch'));
     recoveryActions.append(recover,fence,resume,retry);
     const error=node('p',view,'','prompt-opt-error');error.setAttribute('role','alert');
@@ -86,7 +85,7 @@ export function createPromptOptimizationPanel({controller,container,renderPrompt
     const quoteText=node('span',footer,undefined,'prompt-opt-hint'),footerRange=node('span',footer,undefined,'prompt-opt-hint');
     const inactiveReason=node('p',footer,'','prompt-opt-warning');inactiveReason.setAttribute('role','status');inactiveReason.hidden=true;
     const footerActions=node('div',footer,undefined,'prompt-opt-actions');
-    const estimate=button('更新估算',()=>run('estimate')),start=button('开始优化',()=>run('submit',{acknowledgeUnknown:ack.checked}),true),stop=button('暂停剩余行',()=>run('stop')),interrupt=button('打断剩余行',()=>{if(window.confirm('确定打断当前优化批次？已提交费用不会自动撤销。'))return run('interrupt');});
+    const estimate=button('更新估算',()=>run('estimate')),start=button('开始优化',()=>run('submit',{acknowledgeUnknown:true}),true),stop=button('暂停剩余行',()=>run('stop')),interrupt=button('打断剩余行',()=>{if(window.confirm('确定打断当前优化批次？已提交费用不会自动撤销。'))return run('interrupt');});
     const showResults=button('查看结果',()=>{settings.open=false;for(const v of rowViews.values())v.element.open=true;resultsHeading.scrollIntoView?.({block:'start',behavior:'auto'});resultsHeading.focus?.({preventScroll:true});});
     const showSettings=button('查看设置',()=>{settings.open=true;settings.scrollIntoView?.({block:'start',behavior:'auto'});provider.focus?.({preventScroll:true});});
     footerActions.append(estimate,start,stop,interrupt,resume,showResults,showSettings);
@@ -106,12 +105,12 @@ export function createPromptOptimizationPanel({controller,container,renderPrompt
         if(!alive)return;state=next;
         const permissions=state.permissions||{},range=state.range||{total:0,processable:0,skipped:[]},rows=state.rows||[],quote=state.quote;
         const risks=state.unknownRequests||rows.filter(r=>r.status==='unknown'),riskSignature=JSON.stringify(risks.map(r=>r.requestId).sort());
-        if(riskSignature!==unknownSignature){unknownSignature=riskSignature;ack.checked=false;unknownList.replaceChildren();for(const r of risks)node('li',unknownList,`${r.label||'历史目标'} · ${r.model||state.batchModel||state.model}${r.updatedAt?` · ${new Date(r.updatedAt).toLocaleString('zh-CN')}`:''} · 结果未知，可能已计费`);}
+        if(riskSignature!==unknownSignature){unknownSignature=riskSignature;unknownList.replaceChildren();for(const r of risks)node('li',unknownList,`${r.label||'历史目标'} · ${r.model||state.batchModel||state.model}${r.updatedAt?` · ${new Date(r.updatedAt).toLocaleString('zh-CN')}`:''} · 结果未知，可能已计费`);}
         unknownDetails.hidden=!risks.length;unknownTitle.textContent=`查看全部 ${risks.length} 个历史未知请求`;
         view.setAttribute('aria-busy',String(Boolean(state.busy)));
         scope.textContent=`${state.scope==='column'?'整列':'单元格'}：共 ${range.total} 行，处理 ${range.processable} 行，跳过 ${range.skipped?.length||0} 行`;
         footerRange.textContent='';footerRange.hidden=true;
-        const display=optimizationStatus(state,{composing,keyDraft:Boolean(keyInput.value.trim()),unknownAcknowledged:ack.checked});
+        const display=optimizationStatus(state,{composing,keyDraft:Boolean(keyInput.value.trim())});
         if(statusTitle.textContent!==display.title)statusTitle.textContent=display.title;if(statusDetail.textContent!==display.detail)statusDetail.textContent=display.detail;statusBox.dataset.tone=display.tone;
         progress.hidden=!display.total;progress.textContent=display.progress+(display.elapsed!==undefined&&display.elapsed!==null?` · 本次等待 ${display.elapsed} 秒`:'');
         const batchView=Boolean(state.batchId&&!state.draftActive);
@@ -151,11 +150,11 @@ export function createPromptOptimizationPanel({controller,container,renderPrompt
 
         const ids=new Set(rows.map(r=>r.requestId));for(const [id,v] of rowViews)if(!ids.has(id)){v.element.remove();rowViews.delete(id);}
         for(const row of rows){const v=rowView(row);v.title.textContent=row.label||row.recordId;v.status.textContent=state.requestActivity?.requestId===row.requestId?(state.requestActivity.phase==='prepare'?'准备发送':'等待模型响应'):(suggestionLabels[row.suggestionStatus]||taskLabels[row.status]||row.status);v.element.dataset.status=row.suggestionStatus||row.status;displayPrompt(v.before,row.before);displayPrompt(v.after,row.after||(['queued','preparing','submitting','submitted','polling'].includes(row.status)?'等待模型返回建议…':'本行没有可显示的优化建议。'));v.reason.textContent=row.reason||'';v.reason.hidden=!row.reason;v.actual.textContent=row.currency==='USD'||row.provider==='deepseek'?(credits(row.usageCostUSD,'USD')?`用量保守估算：${credits(row.usageCostUSD,'USD')}；实际账单未知`:'用量费用估算未取得；实际账单未知'):(credits(row.actualCredits)?`实际消耗：${credits(row.actualCredits)}`:'实际消耗未取得');v.apply.disabled=!row.canApply||Boolean(state.busy);v.apply.textContent=row.suggestionStatus==='applied'?'已应用':'应用此建议';if(rows.length===1&&!v.openedResult&&['succeeded','failed','unknown','skipped','stopped'].includes(row.status)){v.element.open=true;v.openedResult=true;}}
-        const hasUnknown=risks.length>0;unknown.textContent=(state.batchProvider||selectedProvider)==='deepseek'?'提交结果未知，可能已经产生费用。DeepSeek 查询仅查看本地记录，无法取回丢失的远端响应；重新优化会创建新的付费请求，可能重复计费。':'提交结果未知，可能已经产生费用。查询原任务不会新建请求；重新优化会创建新的付费请求，可能重复计费。';unknown.hidden=!hasUnknown;acknowledge.hidden=!hasUnknown;if(!hasUnknown)ack.checked=false;
+        const hasUnknown=risks.length>0;localQuery.hidden=!hasUnknown||(state.batchProvider||selectedProvider)!=='deepseek';
         recovery.hidden=!state.batchId&&!hasUnknown;recover.hidden=!permissions.canRecover;recover.disabled=Boolean(state.busy);resume.hidden=!permissions.canContinue;resume.disabled=Boolean(state.busy||state.deepseekKeyRequired||keyInput.value.trim());resume.textContent=state.continuationReady?'确认继续剩余行':'核对继续费用';
         fence.hidden=!permissions.canFence;fence.disabled=Boolean(state.busy);
-        retry.disabled=Boolean(state.busy)||rows.some(r=>['queued','preparing','submitting','submitted','polling'].includes(r.status))||(hasUnknown&&!ack.checked);retry.hidden=!rows.length;retry.title='先为新请求更新估算；点击开始优化才会收费';
-        estimate.disabled=!permissions.canEstimate||Boolean(state.busy);start.disabled=!permissions.canSubmit||Boolean(state.busy)||composing||(hasUnknown&&!ack.checked)||Boolean(keyInput.value.trim())||expired||quote?.status!=='ready';start.title=start.disabled?display.detail:'提交付费优化请求';estimate.title='只计算费用，不调用模型';
+        retry.disabled=Boolean(state.busy)||rows.some(r=>['queued','preparing','submitting','submitted','polling'].includes(r.status));retry.hidden=!rows.length;retry.title='先为新请求更新估算；点击开始优化才会收费';
+        estimate.disabled=!permissions.canEstimate||Boolean(state.busy);start.disabled=!permissions.canSubmit||Boolean(state.busy)||composing||Boolean(keyInput.value.trim())||expired||quote?.status!=='ready';start.title=start.disabled?display.detail:'提交付费优化请求';estimate.title='只计算费用，不调用模型';
         stop.title='暂停派发剩余行；保留继续意图，已发送请求仍可能返回并计费';stop.hidden=!permissions.canStop;stop.disabled=!permissions.canStop;
         interrupt.title='打断当前批次；只保存提供方确认的终止事实';interrupt.hidden=!permissions.canInterrupt;interrupt.disabled=!permissions.canInterrupt;
         inactiveReason.textContent=state.inactiveReason||'';inactiveReason.hidden=!start.disabled||!state.inactiveReason;

@@ -53,7 +53,7 @@ export function tableInputStamp(table, target) {
     if (!target.recordId)
         return table;
     const row = table.records.find((record) => record.id === target.recordId);
-    const { canvasWidth: _width, density: _density, ...meta } = table.meta || {};
+    const { canvasWidth: _width, density: _density, studioOptimizationPreferences: _draftPreferences, ...meta } = table.meta || {};
     const fields = table.fields.map(({ width: _width, hidden: _hidden, ...field }) => field);
     const { height: _height, ...rowMeta } = row?.meta || {};
     return { fields, meta, record: row ? { ...row, meta: rowMeta, selected: undefined } : null };

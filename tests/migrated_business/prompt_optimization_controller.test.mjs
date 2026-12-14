@@ -502,6 +502,7 @@ for(const scope of ['cell','column'])test(scope+' rewrites preview only, then ap
  await click(toggle());assert.equal(control('改写要求').value,'简化句子');
  assert.equal(control('应用结果').disabled,true);
  await click(toggle());assert.equal(control('改写结果').hidden,false);
+ assert.equal(control('应用结果').disabled,false);assert.equal(service.count('submit'),1);
  view.destroy();view=mount();
  assert.deepEqual(table,before);assert.equal(control('改写结果').value,expected);
  if(scope==='column'){

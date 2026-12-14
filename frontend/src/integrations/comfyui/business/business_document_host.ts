@@ -49,7 +49,7 @@ export function bindBusinessDocument<T>(node: any, read: () => T, write: (value:
 export function tableInputStamp(table: any, target: EditTarget): unknown {
   if (!target.recordId) return table;
   const row = table.records.find((record: any) => record.id === target.recordId);
-  const { canvasWidth: _width, density: _density, ...meta } = table.meta || {};
+  const { canvasWidth: _width, density: _density, studioOptimizationPreferences: _draftPreferences, ...meta } = table.meta || {};
   const fields = table.fields.map(({ width: _width, hidden: _hidden, ...field }: any) => field);
   const { height: _height, ...rowMeta } = row?.meta || {};
   return { fields, meta, record: row ? { ...row, meta: rowMeta, selected: undefined } : null };

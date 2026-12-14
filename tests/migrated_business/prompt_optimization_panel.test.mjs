@@ -31,13 +31,13 @@ function fixture(){
 }
 const find=(root,predicate)=>{if(predicate(root))return root;for(const e of root.children){const result=find(e,predicate);if(result)return result;}return null;};
 
-test('historical risk list works without a current batch and new risks reset acknowledgement',()=>{
+test('historical risk list works without a current batch without blocking a manual submission',()=>{
  const f=fixture(),risk=id=>({requestId:id,label:'第 1 行',model:'deepseek-flash'});
  f.update({draftActive:true,unknownRequests:[risk('A'),risk('B')],quote:{status:'ready',expiresAt:Date.now()+5000},permissions:{canSubmit:true}});
  const panel=createPromptOptimizationPanel(f),ack=find(panel.root,e=>e.type==='checkbox'),start=find(panel.root,e=>e.textContent==='开始优化'),recovery=find(panel.root,e=>e.className==='prompt-opt-recovery');
- assert.equal(recovery.hidden,false);assert.equal(start.disabled,true);assert.ok(find(panel.root,e=>e.textContent==='查看全部 2 个历史未知请求'));
- ack.checked=true;ack.dispatchEvent(new Event('change'));assert.equal(start.disabled,false);
- f.update({unknownRequests:[risk('A'),risk('B'),risk('C')]});assert.equal(ack.checked,false);assert.equal(start.disabled,true);panel.destroy();
+ assert.equal(recovery.hidden,false);assert.equal(start.disabled,false);assert.ok(find(panel.root,e=>e.textContent==='查看全部 2 个历史未知请求'));
+ assert.equal(ack,null);assert.deepEqual(f.calls,[]);
+ f.update({unknownRequests:[risk('A'),risk('B'),risk('C')]});assert.equal(start.disabled,false);assert.deepEqual(f.calls,[]);panel.destroy();
 });
 
 test('polling retains input composition and row DOM; result HTML stays plain text',()=>{
@@ -50,11 +50,11 @@ test('polling retains input composition and row DOM; result HTML stays plain tex
     input.dispatchEvent(new Event('compositionend'));assert.deepEqual(f.calls,[['requirements','中文未完成']]);
     panel.destroy();assert.equal(f.listeners.size,0);
 });
-test('unknown submission requires explicit duplicate-fee acknowledgement and never auto-retries',async()=>{
+test('unknown submission allows manual retry without a checkbox and never auto-retries',async()=>{
     const f=fixture();f.update({batchId:'b',rows:[{requestId:'r',recordId:'row',status:'unknown'}],permissions:{canRecover:true}});
     const panel=createPromptOptimizationPanel(f),retry=find(panel.root,e=>e.textContent==='重新优化（新请求）'),ack=find(panel.root,e=>e.type==='checkbox');
-    assert.equal(retry.disabled,true);assert.deepEqual(f.calls,[]);
-    ack.checked=true;ack.dispatchEvent(new Event('change'));assert.equal(retry.disabled,false);
+    assert.equal(ack,null);assert.deepEqual(f.calls,[]);
+    assert.equal(retry.disabled,false);
     await retry.onclick({preventDefault(){},stopPropagation(){}});assert.deepEqual(f.calls,[['retry',{acknowledgeUnknown:true}]]);panel.destroy();
 });
 test('result summary includes preflight skips without double-counting persisted rows',()=>{

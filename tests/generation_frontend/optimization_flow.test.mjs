@@ -10,7 +10,7 @@ function fixture(t,persistRequests=false){
  const native=createBusinessDocument({read:()=>table,write:value=>{table=value;},stamp:tableInputStamp,current:()=>true,identity:()=>({workflowSession:'workflow',epoch,documentId:'node'}),history:{begin(){steps++;history.push(structuredClone(table));},end(){},amend(fn){fn();},undo(){table=history.pop();},redo(){}}});
  const api={capabilities:async()=>({available:true,models:['qwen3.5:9b-q4_K_M']}),estimate:async()=>{await hooks.estimate?.();return {status:'ready',quoteId:'quote',expiresAt:Date.now()+60000,budgetUpperCredits:0};},lease:async()=>({leaseId:'lease'}),submit:async payload=>{calls.push('submit');lastIntent=structuredClone(payload);await hooks.submit?.();batch={...payload,paused:true,rows:payload.rows.map(row=>({...row,status:'succeeded',suggestion:{status:'valid',text:'合成优化结果'}}))};return structuredClone(batch);},recover:async()=>{calls.push('recover');await hooks.recover?.();return structuredClone(batch);},query:async()=>structuredClone(batch)};
  api.fence=async payload=>{calls.push('fence');return {batchId:payload.batchId,rows:payload.references.map(row=>({...row,snapshot:{snapshotDigest:row.source.inputDigest},status:'skipped',replacementAllowed:true,source:row.source}))};};
- const controller=createOptimizationController({getTable:()=>table,identity:{documentId:'document',tableId:'table'},revisions:new OptimizationRevisions(),persist(){},change:fn=>native.edit('编辑',fn),api,scope:'cell',fieldId:'prompt',recordId:'row',...(persistRequests?{persistIntent:ref=>native.edit('保存请求引用',table=>{table.meta.studioOptimizationRequests||=[];table.meta.studioOptimizationRequests.push(ref);})}:{}),edits:{begin:(target,id)=>native.beginRequest(id,target),can:native.canApply,release:native.releaseRequest,apply:(tickets,fn)=>{if(!native.controller.applyResults(tickets,'审阅应用',fn))throw Error('stale');}}});
+ const controller=createOptimizationController({getTable:()=>table,identity:{documentId:'document',tableId:'table'},revisions:new OptimizationRevisions(),persist(){},onPreferences:value=>native.edit('保存偏好',draft=>{draft.meta.studioOptimizationPreferences=structuredClone(value);}),change:fn=>native.edit('编辑',fn),api,scope:'cell',fieldId:'prompt',recordId:'row',...(persistRequests?{persistIntent:ref=>native.edit('保存请求引用',table=>{table.meta.studioOptimizationRequests||=[];table.meta.studioOptimizationRequests.push(ref);})}:{}),edits:{begin:(target,id)=>native.beginRequest(id,target),can:native.canApply,release:native.releaseRequest,apply:(tickets,fn)=>{if(!native.controller.applyResults(tickets,'审阅应用',fn))throw Error('stale');}}});
  t.after(()=>{controller.destroy();native.dispose();});
  return {controller,native,api,hooks,calls,get table(){return table;},get steps(){return steps;},get batch(){return batch;},switch(){epoch++;}};
 }
@@ -49,4 +49,21 @@ test('persisted optimization intent excludes input and keeps a remounted control
 
 test('saving the real submit reference preserves the freshly issued result edit ticket',async t=>{
  const f=fixture(t,true);await flush();await f.controller.estimate();await f.controller.submit();assert.deepEqual(f.calls,['submit']);assert.equal(f.controller.getState().rows[0].canApply,true);await f.controller.applyAll();assert.equal(f.table.records[0].values.prompt,'合成优化结果');assert.equal(f.steps,2);
+});
+
+test('switching purposes and estimating a draft preserves the completed result until submission',async t=>{
+ const f=fixture(t,true),c=f.controller;await flush();await c.estimate();await c.submit();
+ const id=c.getState().rows[0].requestId;
+ for(const template of ['minimax-faithful','qwen-faithful']){
+  c.setRewrite({template});await c.estimate();
+  assert.equal(c.getState().rows[0].canApply,true);
+  assert.equal(c.getState().rows[0].requestId,id);
+ }
+ assert.deepEqual(f.calls,['submit']);await c.applyAll();assert.equal(f.table.records[0].values.prompt,'合成优化结果');
+});
+test('draft preferences cannot revive a result after a source edit',async t=>{
+ const f=fixture(t,true),c=f.controller;await flush();await c.estimate();await c.submit();
+ f.native.edit('修改原文',table=>{table.records[0].values.prompt='新输入';});
+ c.setRewrite({template:'minimax-faithful'});await c.applyAll();
+ assert.equal(c.getState().rows[0].canApply,false);assert.equal(f.table.records[0].values.prompt,'新输入');
 });

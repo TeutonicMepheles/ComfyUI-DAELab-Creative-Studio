@@ -2,7 +2,7 @@
 .dae-ui.generation-settings-popover.prompt-opt-popover{position:fixed;z-index:10020;box-sizing:border-box;width:480px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;padding:16px;border:1px solid #555;border-radius:16px;background:var(--dae-surface-low,#1c1c1c);color:var(--dae-text,#ededed);box-shadow:0 8px 20px #0004;font-family:var(--dae-font-family,sans-serif);font-size:14px;display:flex;flex-direction:column;gap:16px}
 .prompt-opt-popover [hidden]{display:none!important}
 .prompt-opt-popover p{margin:0;line-height:1.6}
-.opt-composer{container-type:inline-size;min-width:0;display:flex;flex-direction:column;gap:8px}
+.opt-composer{container-type:inline-size;min-width:0;min-height:0;overflow:auto;scrollbar-width:thin;display:flex;flex-direction:column;gap:8px}
 .opt-head,.opt-progress-label,.opt-footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .opt-head{font-size:14px}
 .opt-head>.opt-muted{font-size:13px;text-align:right}
@@ -41,7 +41,6 @@
 .opt-key-row input{min-width:0;flex:1}
 .opt-message{font-size:12px;color:#b5b5b5;overflow-wrap:anywhere}
 .opt-message[data-error=true]{color:#edc49a}
-.opt-ack{display:flex;align-items:start;gap:8px;font-size:12px}
 .opt-composer .opt-recover{align-self:flex-start}
 .opt-source{padding:12px;background:#303030;border-radius:10px;overflow-wrap:anywhere}
 .opt-composer button:disabled{opacity:.45}
