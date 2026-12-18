@@ -2,6 +2,8 @@
 
 负责上传素材、文字素材、收藏、资产库筛选和预览；持久资产身份由后端资产服务管理。
 
+资产库只为进入可视区域的视频卡片加载缩略帧，静音定位至第 0.1 秒或更短视频的中点。关闭、翻页或销毁时释放媒体。大图预览和收藏记录继续使用原文件。
+
 源码入口：asset_library.mjs、asset_library_model.mjs：检索和列表；asset_favorite.mjs：收藏交互；media_upload_model.mjs、text_input_model.mjs：序列化；upload_video_controls.mjs：视频控件。
 
 协作边界：上传节点名称和 material JSON 保持兼容；通过 application 及资产端口注册或查询文件，不将运行时 DOM 或播放器状态写入素材数据。
