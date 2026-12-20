@@ -4,6 +4,8 @@ Native result-reading node and ComfyUI queue adapter.
 
 node.py reads verified output; native_host.py validates/enqueues owned prompts and queries/cancels matching work.
 
+`cloud_queue.py` selects eligible entries from the host queue under its mutex. It releases reservations after native completion. See [host configuration](../README.md#shared-cloud-queue) for the optional limits and diagnostics.
+
 native_text.py is the internal reference-text output node. It delegates generation
 to the installed TextGenerate implementation and records raw/final text plus actual
 output-token count. The queue rejects incomplete or limit-reaching text results.

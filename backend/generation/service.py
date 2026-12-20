@@ -311,15 +311,21 @@ class GenerationService:
         jobs = await self.prepare_batch(items)
         previous = None
         for job, item in zip(jobs, items):
+            cloud = (self.resources.shared_cloud and job['execution_kind'] == 'remote'
+                     and job['snapshot'].get('resource') == 'cloud')
             if item.get('recovery'):
                 self._schedule(job['request_id'], self.recover(job['request_id']))
             elif job['state'] == 'pending' and not self._barrier(job):
-                self._schedule(job['request_id'], self._dispatch_after(job['request_id'], previous))
-            previous = self._workers.get(job['request_id'], previous)
+                if cloud:
+                    self._schedule(job['request_id'], self.dispatch(job['request_id']))
+                else:
+                    self._schedule(job['request_id'], self._dispatch_after(job['request_id'], previous))
+            if not cloud:
+                previous = self._workers.get(job['request_id'], previous)
         return [await complete_blocking(self.public, job['request_id']) for job in jobs]
 
     async def _dispatch_after(self, request_id, previous):
-        # Register every row immediately, but retain the submitted batch order.
+        # Keep local work ordered even when cloud rows finish out of order.
         # Cancelling a queued row must not cancel its running predecessor.
         if previous is not None:
             await asyncio.gather(asyncio.shield(previous), return_exceptions=True)

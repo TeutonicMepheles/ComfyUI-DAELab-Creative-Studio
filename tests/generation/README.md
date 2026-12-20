@@ -8,6 +8,8 @@ test_service.py covers durable dispatch/results; cancellation/fence tests cover 
 
 Temporary SQLite and real synthetic media validation exercise product boundaries without live models.
 
+`test_cloud_queue.py` covers weighted admission, native ownership, per-prompt interruption and delayed sibling completion. `test_resource_admission.py` covers shared permits, batch dispatch, cancellation and idempotency.
+
 Focused checks, from the repository root:
 
 ```powershell

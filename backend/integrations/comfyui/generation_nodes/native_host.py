@@ -18,6 +18,9 @@ class ComfyNativeQueue:
 
     def busy(self):
         running, pending = self._queue_items(self.server.prompt_queue)
+        policy = getattr(self.server, '_daelab_cloud_queue', None)
+        if policy is not None:
+            return policy.local_busy((*running, *pending))
         return bool(running or pending)
 
     async def validate(self, task_id, graph):
@@ -178,6 +181,11 @@ def install_native_admission(server, admission):
         if request.method != 'POST' or request.path not in ('/prompt', '/api/prompt'):
             return await handler(request)
         try:
+            policy = getattr(server, '_daelab_cloud_queue', None)
+            if policy is not None:
+                response = await policy.submit_if_cloud(request, handler)
+                if response is not None:
+                    return response
             async with admission.lease('native'):
                 return await handler(request)
         except ProviderUnavailable:

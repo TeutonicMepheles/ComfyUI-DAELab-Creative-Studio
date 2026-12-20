@@ -64,5 +64,7 @@ def register_core_services(server, *, user_directory, input_directory, output_di
             raise RuntimeError(f"Creative Studio service route already owned: {method} {route}")
     for method, route, handler in instance.routes:
         server.routes.route(method, route)(handler)
+    from .cloud_concurrency import install_cloud_queue
+    install_cloud_queue(server, instance.resources, user_directory)
     server._creative_studio_services = instance
     return instance

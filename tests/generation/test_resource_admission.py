@@ -23,6 +23,41 @@ async def until(predicate):
 
 
 class CapacityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_native_and_http_resource_owners_count_once_until_both_finish(self):
+        gate = ResourceAdmission()
+        signals = []
+        gate.share_cloud_queue(3, lambda: signals.append(True))
+        async with gate.lease('cloud', request_id='studio'):
+            own = gate.try_native_cloud(1, worker='studio')
+            self.assertIsNone(gate.try_native_cloud(1, worker='studio'))
+            self.assertIsNone(gate.try_native_cloud(3))
+            other = gate.try_native_cloud(2)
+            self.assertEqual(gate.snapshot()['resources']['cloud']['active'], 3)
+        self.assertTrue(signals)
+        self.assertIsNone(gate.try_native_cloud(1))
+        with self.assertRaises(Conflict):
+            async with gate.lease('cloud', request_id='studio'):
+                self.fail('The original native worker still owns this request.')
+        gate.finish_native_cloud(own)
+        async with gate.lease('cloud', request_id='text'):
+            self.assertIsNone(gate.try_native_cloud(1))
+            gate.finish_native_cloud(other)
+            self.assertEqual(gate.snapshot()['resources']['cloud']['active'], 1)
+        self.assertEqual(gate.snapshot()['resources']['cloud']['active'], 0)
+
+    async def test_shared_cloud_limit_and_wakeup_are_validated_before_dispatch(self):
+        gate = ResourceAdmission()
+        for limit in (0, -1, True, 65):
+            with self.assertRaises(InvalidInput):
+                gate.share_cloud_queue(limit, lambda: None)
+        self.assertFalse(gate.shared_cloud)
+        gate.share_cloud_queue(10, lambda: None)
+        with self.assertRaises(Conflict):
+            gate.share_cloud_queue(10, lambda: None)
+        for slots in (True, 0, 11):
+            with self.assertRaises(InvalidInput):
+                gate.try_native_cloud(slots)
+
     async def test_fifo_independent_resources_and_cancelled_waiter(self):
         gate = ResourceAdmission(limits={'gpu': 1, 'cloud': 1, 'transcode': 1})
         entered = []
@@ -98,6 +133,32 @@ class LedgerCapacityTests(unittest.IsolatedAsyncioTestCase):
         if self.fake.gate: self.fake.gate.set()
         await self.service.wait_idle()
         self.temp.cleanup()
+
+    async def test_shared_remote_batch_dispatches_to_capacity_without_duplicate_creates(self):
+        self.core.resources.share_cloud_queue(2, lambda: None)
+        self.fake.gate = asyncio.Event()
+        batch = [fixtures.GenerationTests.item(name) for name in ('one', 'two', 'three')]
+        await self.service.submit(batch)
+        await until(lambda: len(self.fake.creates) == 2)
+        await self.service.submit(batch)
+        self.assertEqual(len(self.fake.creates), 2)
+        self.assertEqual(self.core.resources.snapshot()['resources']['cloud']['queued'], 1)
+        self.fake.gate.set()
+        await self.service.wait_idle()
+        self.assertCountEqual(self.fake.creates, ['one', 'two', 'three'])
+        for item in batch:
+            self.assertEqual(self.core.jobs.get(item['requestId'])['attempt'], 1)
+
+    async def test_without_cooperative_worker_the_original_batch_is_serial(self):
+        self.fake.gate = asyncio.Event()
+        gate = ResourceAdmission(jobs=self.core.jobs)
+        self.service.resources = gate
+        await self.service.submit([fixtures.GenerationTests.item(name) for name in ('first', 'second')])
+        await until(lambda: self.fake.creates)
+        self.assertEqual(self.fake.creates, ['first'])
+        self.fake.gate.set()
+        await self.service.wait_idle()
+        self.assertEqual(self.fake.creates, ['first', 'second'])
 
     async def test_unknown_releases_capacity_and_recovery_never_resubmits(self):
         self.fake.error = SubmissionUncertain()
