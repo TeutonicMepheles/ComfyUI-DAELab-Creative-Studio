@@ -43,6 +43,39 @@ class CancelReceiptRaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result['provider_task_id'])
         return result
 
+    async def test_native_panel_stop_keeps_interrupted_status_and_restarts_with_new_identity(self):
+        query = self.fake.query
+
+        async def native_stop(task_id, snapshot):
+            return Observation('cancelled', task_id, metadata={'native_interrupted': True})
+
+        self.fake.query = native_stop
+        self.release_create.set()
+        await self.service.submit([fixtures.GenerationTests.item('native-panel')])
+        await self.service.wait_idle()
+        current = self.service.public('native-panel')
+        self.assertEqual((current['state'], current['phase']), ('cancelled', 'interrupted'))
+        self.assertTrue(current['controls']['restart'])
+        self.assertFalse(current['controls']['resume'])
+        self.assertEqual(self.fake.cancels, [])
+        self.fake.query = query
+        await self.service.restart('native-panel', 'explicit-restart')
+        await self.service.wait_idle()
+        self.assertEqual(self.service.public('native-panel')['state'], 'cancelled')
+        self.assertEqual(self.service.public('explicit-restart')['state'], 'succeeded')
+        self.assertEqual(self.fake.creates, ['native-panel', 'explicit-restart'])
+
+    async def test_unattributed_stop_does_not_fabricate_an_interrupt(self):
+        async def stopped(task_id, snapshot):
+            return Observation('cancelled', task_id)
+        self.fake.query = stopped
+        self.release_create.set()
+        await self.service.submit([fixtures.GenerationTests.item('unattributed')])
+        await self.service.wait_idle()
+        current = self.service.public('unattributed')
+        self.assertEqual(current['state'], 'failed')
+        self.assertIsNone(current['controlIntent'])
+
     async def test_cancel_before_ack_is_delivered_to_the_original_receipt_once(self):
         async def confirmed(task_id, snapshot):
             self.fake.cancels.append(task_id)

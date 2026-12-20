@@ -4,14 +4,15 @@ import copy
 import heapq
 from pathlib import Path
 from types import SimpleNamespace
+import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from backend.generation.admission import ResourceAdmission
-from backend.integrations.comfyui.cloud_concurrency import PartnerRuns, install_cloud_queue
-from backend.integrations.comfyui.generation_nodes.cloud_queue import CloudQueue, StudioMedia
+from backend.integrations.comfyui.cloud_concurrency import CloudQueue, PartnerRuns, install_cloud_queue
+from backend.integrations.comfyui.generation_nodes.cloud_queue import StudioMedia, studio_requirements
 
 
 class NativeQueue:
@@ -19,6 +20,8 @@ class NativeQueue:
         self.mutex = threading.RLock()
         self.queue, self.currently_running = [], {}
         self.interrupt_prompt = lambda prompt_id: None
+        self.interrupt_if_running = Mock()
+        self.on_change = Mock()
         self.counter = 0
 
     def put(self, entry):
@@ -50,10 +53,52 @@ def requirements(graph, extra):
 class QueueTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.gate = ResourceAdmission()
-        self.gate.share_cloud_queue(3, lambda: None)
         self.native = NativeQueue()
         self.server = SimpleNamespace(prompt_queue=self.native)
-        self.policy = CloudQueue(self.server, self.gate, bind_executor=None)
+        self.policy = CloudQueue(self.server, bind_executor=None, limit=3)
+        self.policy.attach_studio(self.gate, studio_requirements, lambda: False)
+
+    async def test_direct_and_native_capacity_cancel_waiters_and_wake_each_other(self):
+        for with_studio in (False, True):
+            native = NativeQueue()
+            policy = CloudQueue(SimpleNamespace(prompt_queue=native), bind_executor=None, limit=2)
+            policy.cnl = requirements
+            if with_studio:
+                policy.attach_studio(ResourceAdmission(), studio_requirements, lambda: False)
+            native.put(entry(0, 'first', 2))
+            _, key = policy.get()
+            waiting = asyncio.Event()
+            hold = asyncio.Event()
+
+            async def text():
+                async with policy.direct_cloud():
+                    waiting.set()
+                    await hold.wait()
+
+            first = asyncio.create_task(text())
+            later = asyncio.create_task(text())
+            for _ in range(100):
+                if policy.snapshot()['queued'] == 2:
+                    break
+                await asyncio.sleep(.005)
+            self.assertEqual(policy.snapshot()['queued'], 2)
+            first.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await first
+            self.assertEqual(policy.snapshot()['queued'], 1)
+            await asyncio.to_thread(policy.task_done, key)
+            await asyncio.wait_for(waiting.wait(), 2)
+            self.assertEqual(policy.snapshot()['nativeRunning'], 0)
+            self.assertEqual(policy.snapshot()['active'], 1)
+            native.put(entry(1, 'large', 2))
+            self.assertIsNone(policy.get())
+            hold.set()
+            await later
+            self.assertTrue(native.on_change.called)
+            _, key = policy.get()
+            self.assertEqual(policy.snapshot()['active'], 2)
+            policy.task_done(key)
+            self.assertEqual(policy.snapshot()['active'], 0)
 
     def test_late_optional_owner_and_trusted_media_only(self):
         fake = {'creative_studio_request_id': 'spoofed'}
@@ -124,19 +169,87 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
             self.policy.get(0)
         self.assertEqual(self.policy.snapshot()['active'], 0)
 
-    def test_absent_disabled_invalid_or_unsupported_host_leaves_queue_alone(self):
-        gate = ResourceAdmission()
+    def test_standalone_library_reserves_whole_prompts_and_never_loses_deferred_work(self):
+        policy = CloudQueue(self.server, bind_executor=None, limit=3)
+        policy.cnl = requirements
+        for item in (entry(1, 'a', 2), entry(2, 'b', 2), entry(3, 'c', 1)):
+            self.native.put(item)
+        self.assertEqual(policy.get(0)[0][1], 'a')
+        self.assertEqual(policy.get(0)[0][1], 'c')
+        self.assertIsNone(policy.get(0))
+        self.assertEqual(policy.snapshot()['active'], 3)
+        self.assertEqual(policy.snapshot()['nativePending'], 1)
+        with self.assertRaises(RuntimeError):
+            policy.attach_studio(ResourceAdmission(), studio_requirements, lambda: False)
+        policy.task_done(1)
+        self.assertEqual(policy.get(0)[0][1], 'b')
+        for key in (2, 3):
+            policy.task_done(key)
+        self.assertEqual(policy.snapshot()['active'], 0)
+
+
+def host_modules(limit=1):
+    args = SimpleNamespace(max_concurrent_workflows=limit)
+    helpers = SimpleNamespace(processing_interrupted=lambda: False)
+    return {
+        'comfy.cli_args': SimpleNamespace(args=args),
+        'comfy.model_management': SimpleNamespace(InterruptProcessingException=InterruptedError),
+        'comfy_api_nodes.util.common_exceptions': SimpleNamespace(ProcessingInterrupted=ValueError),
+        'comfy_execution.utils': SimpleNamespace(current_prompt_id=SimpleNamespace(get=lambda: None)),
+        'comfy_api_nodes.util': SimpleNamespace(_helpers=helpers),
+        'execution': SimpleNamespace(PromptExecutor=Mock()),
+    }
+
+
+class RegistrationTests(unittest.TestCase):
+    def test_absent_config_enables_either_package_and_registers_only_once_in_either_order(self):
+        for plugins in [('cnl',), ('studio',), ('cnl', 'studio'), ('studio', 'cnl')]:
+            with self.subTest(plugins=plugins), tempfile.TemporaryDirectory() as directory:
+                modules = host_modules()
+                native, gate = NativeQueue(), ResourceAdmission()
+                server = SimpleNamespace(prompt_queue=native, routes=Mock())
+                kwargs = {'cnl': requirements, 'studio': (gate, studio_requirements, lambda: False)}
+                with patch.dict(sys.modules, modules):
+                    policies = [install_cloud_queue(server, directory, **{p: kwargs[p]}) for p in plugins * 2]
+                policy = policies[0]
+                self.assertIsNotNone(policy)
+                self.assertTrue(all(p is policy for p in policies))
+                self.assertIs(native.get.__self__, policy)
+                self.assertIs(native.task_done.__self__, policy)
+                self.assertEqual(policy.limit, 10)
+                self.assertEqual(modules['comfy.cli_args'].args.max_concurrent_workflows, 11)
+                self.assertEqual(gate.shared_cloud, 'studio' in plugins)
+                self.assertEqual(server._daelab_cloud_registration_v1['plugins'], set(plugins))
+                server.routes.get.assert_called_once_with('/daelab/cloud-concurrency')
+                native.put(entry(1, 'a', 2))
+                native.get(0)
+                self.assertEqual(policy.snapshot()['active'], 2 if 'cnl' in plugins else 0)
+                native.task_done(1)
+                self.assertEqual(policy.snapshot()['active'], 0)
+
+    def test_disabled_invalid_and_unsupported_hosts_leave_native_hooks_intact(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'daelab' / 'cloud-concurrency.json'
             path.parent.mkdir()
-            for raw in (None, '{', '{}', '{"version":1,"enabled":false}', '{"version":1,"enabled":1}',
-                        '{"version":1,"enabled":true}'):
-                if raw:
-                    path.write_text(raw, encoding='utf8')
-                install_cloud_queue(self.server, gate, directory)
-                self.assertFalse(gate.shared_cloud)
-                self.assertFalse(hasattr(self.server, '_daelab_cloud_queue'))
-                self.assertEqual(self.native.get.__self__, self.native)
+            for raw, reason in (('{', 'invalid-configuration'), ('{}', 'invalid-configuration'),
+                                ('{"version":1,"enabled":false}', 'disabled-by-configuration'),
+                                ('{"version":1,"enabled":1}', 'invalid-configuration'),
+                                ('{"version":1,"enabled":true}', 'host-limit-conflict'),
+                                ('{"version":1,"enabled":true}', 'unsupported-host')):
+                modules = host_modules(2 if reason == 'host-limit-conflict' else 1)
+                native, gate = NativeQueue(), ResourceAdmission()
+                if reason == 'unsupported-host':
+                    native.mutex = threading.Lock()
+                server = SimpleNamespace(prompt_queue=native)
+                path.write_text(raw, encoding='utf8')
+                with self.subTest(reason=reason), patch.dict(sys.modules, modules):
+                    hooks = native.get, native.task_done, modules['comfy_api_nodes.util']._helpers.processing_interrupted
+                    install_cloud_queue(server, directory, studio=(gate, studio_requirements, lambda: False))
+                    install_cloud_queue(server, directory, cnl=requirements)
+                    self.assertEqual(server._daelab_cloud_registration_v1['reason'], reason)
+                    self.assertFalse(gate.shared_cloud)
+                    self.assertFalse(hasattr(server, '_daelab_cloud_queue'))
+                    self.assertEqual(hooks, (native.get, native.task_done, modules['comfy_api_nodes.util']._helpers.processing_interrupted))
 
 
 class PartnerRunTests(unittest.IsolatedAsyncioTestCase):

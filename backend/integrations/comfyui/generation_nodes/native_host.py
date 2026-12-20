@@ -85,7 +85,7 @@ class ComfyNativeQueue:
             events = {event for event, _detail in status.get('messages', [])}
             interrupted_error = any(event == 'execution_error' and isinstance(detail, dict) and str(detail.get('exception_type', '')).split('.')[-1] in {'ProcessingInterrupted', 'InterruptProcessingException'} for event, detail in status.get('messages', []))
             if 'execution_interrupted' in events or interrupted_error:
-                return Observation('cancelled', task_id)
+                return Observation('cancelled', task_id, metadata={'native_interrupted': True})
             if status.get('status_str') == 'error':
                 return Observation('failed', task_id, error_code='native_execution_failed')
             if status.get('completed') is not True or status.get('status_str') != 'success':

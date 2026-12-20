@@ -65,6 +65,9 @@ def register_core_services(server, *, user_directory, input_directory, output_di
     for method, route, handler in instance.routes:
         server.routes.route(method, route)(handler)
     from .cloud_concurrency import install_cloud_queue
-    install_cloud_queue(server, instance.resources, user_directory)
+    from .comfy_video import _submission_auth
+    from .generation_nodes.cloud_queue import studio_requirements
+    install_cloud_queue(server, user_directory,
+                        studio=(instance.resources, studio_requirements, _submission_auth.get))
     server._creative_studio_services = instance
     return instance

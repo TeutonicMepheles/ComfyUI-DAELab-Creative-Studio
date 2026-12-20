@@ -36,7 +36,7 @@ class Transport:
         if action == 'ps': return {'models':[]}
         if self.gate: await self.gate.wait()
         if self.error: raise self.error
-        return {'done': True, 'done_reason': 'stop', 'response': 'A red cube slowly rotates.', 'eval_count': 8}
+        return {'done': True, 'done_reason': 'stop', 'response': getattr(self, 'response', 'A red cube slowly rotates.'), 'eval_count': 8}
 
 
 class OptimizationTests(unittest.IsolatedAsyncioTestCase):
@@ -172,12 +172,14 @@ class OptimizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.core.jobs.list_jobs()),1);self.assertEqual(self.creates(),[])
 
     async def test_canvas_polish_freezes_optional_scope_and_returns_ledger_receipt(self):
+        self.transport.response='Draft</think>\n\nA red cube slowly rotates.'
         handler={(m,p):h for m,p,h in routes(self.service)}['POST','/daelab/prompt-optimization/polish']
         scope={'documentId':'node','workflowSession':'session','epoch':3,'fieldId':'prompt','inputVersion':7}
         payload={'contractVersion':1,'requestId':'canvas-request','model':'qwen','mode':'polish','source':'A red cube','instruction':'Clarify','sourceScope':scope}
         response=await handler(Request(payload));self.assertEqual(response.status,200)
         report=__import__('json').loads(response.text)
         self.assertEqual(report['source'],scope);self.assertEqual(report['state'],'succeeded')
+        self.assertEqual(report['result'],'A red cube slowly rotates.')
         self.assertEqual(report['receipt']['text'],report['result']);self.assertEqual(len(report['inputFingerprint']),64)
         self.assertEqual(self.core.jobs.get('canvas-request')['source'],scope)
         payload['sourceScope']={**scope,'workflowSession':'different'}

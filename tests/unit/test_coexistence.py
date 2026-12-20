@@ -1,8 +1,13 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+
+from backend.integrations.comfyui import paired_install as pair
 
 spec = importlib.util.spec_from_file_location(
     "studio_coexistence",
@@ -52,6 +57,62 @@ def write_arbitration(directory, data):
     user.mkdir(parents=True)
     (user / "coexistence.json").write_text(json.dumps(data), encoding="utf-8")
     return Path(directory)
+
+
+class BundledOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.host = SimpleNamespace(args=SimpleNamespace())
+        modules = patch.dict(sys.modules, {'nodes': self.host})
+        modules.start()
+        self.addCleanup(modules.stop)
+        self.studio = self.add_package(self.root, pair.STUDIO, 'backend/integrations/comfyui')
+        self.cnl = self.add_package(self.root, pair.CNL, 'model_access')
+
+    @staticmethod
+    def add_package(root, name, folder):
+        path = root / name
+        (path / folder).mkdir(parents=True)
+        (path / '__init__.py').write_text('raise AssertionError("do not import the peer")')
+        (path / folder / 'paired_install.py').write_bytes(Path(pair.__file__).read_bytes())
+        return path
+
+    def test_pair_has_valid_symmetric_ownership_without_an_external_file(self):
+        packages = pair.active_packages([self.root, self.root])
+        profile = pair.paired_profile(packages, self.studio)
+        self.assertIsNotNone(profile)
+        self.assertEqual(coexistence.validate_arbitration(profile), [])
+        self.assertEqual(profile, pair.paired_profile(packages, self.cnl))
+        self.assertEqual(profile['nodeOwners']['DAELAB.ComfyTV.GPTImageStoryboardStage'], 'cnl')
+        self.assertIsNone(pair.paired_profile(packages, self.root / 'unrelated'))
+
+    def test_only_one_active_matching_peer_can_enable_automatic_ownership(self):
+        marker = self.cnl / 'model_access/paired_install.py'
+        marker.write_text('# another version')
+        self.assertIsNone(pair.paired_profile(pair.active_packages([self.root]), self.studio))
+        marker.unlink()
+        self.assertIsNone(pair.paired_profile(pair.active_packages([self.root]), self.studio))
+        marker.write_bytes(Path(pair.__file__).read_bytes())
+        other = self.root / 'other'
+        self.add_package(other, pair.CNL, 'model_access')
+        self.assertIsNone(pair.paired_profile(pair.active_packages([self.root, other]), self.studio))
+        self.add_package(self.root, pair.CANVAS, 'legacy')
+        self.assertIsNone(pair.paired_profile(pair.active_packages([self.root]), self.studio))
+
+    def test_disabled_unlisted_and_blocked_packages_do_not_claim_registration(self):
+        self.host.args = SimpleNamespace(disable_all_custom_nodes=True, whitelist_custom_nodes=[pair.CNL])
+        self.assertEqual(pair.active_packages([self.root])[pair.STUDIO], [])
+        self.host.args = SimpleNamespace(enable_manager=True)
+        self.host.comfyui_manager = SimpleNamespace(should_be_disabled=lambda p: Path(p) == self.cnl)
+        self.assertEqual(pair.active_packages([self.root])[pair.CNL], [])
+        self.host.args = SimpleNamespace()
+        self.host.governance = SimpleNamespace(pack_refusal=lambda p: 'disabled' if Path(p) == self.cnl else None)
+        self.assertEqual(pair.active_packages([self.root])[pair.CNL], [])
+        self.host.governance = None
+        self.cnl.rename(self.cnl.with_suffix('.disabled'))
+        self.assertEqual(pair.active_packages([self.root])[pair.CNL], [])
 
 
 class ArbitrationLoadingTests(unittest.TestCase):

@@ -7,6 +7,7 @@ import json
 from ..contracts.errors import InvalidInput
 from .contracts import Observation, ProviderUnavailable, SubmissionRejected, SubmissionUncertain
 from .parameters import QWEN_MODEL
+from .native_text import final_text
 from .canvas_instructions import INSTRUCTIONS, purpose_instruction, reverse_instruction
 from .prompt_rewrite import instructions as rewrite_instructions
 from .optimization_contract import validate_snapshot, table_instructions, text_suggestion
@@ -148,8 +149,8 @@ class QwenProvider:
             raise
         except BaseException:
             raise SubmissionUncertain('Local Qwen response was lost; the original request will not be replayed.') from None
-        text = result.get('response', '')
-        if not result.get('done') or result.get('done_reason') != 'stop' or not isinstance(text, str) or not text.strip():
+        text = final_text(result.get('response'))
+        if not result.get('done') or result.get('done_reason') != 'stop' or not text:
             return Observation('failed', 'qwen-' + request_id, error_code='incomplete_text_response')
         data = snapshot['input']
         if data.get('entry') == 'table' and 'rewrite' not in data['optimization']:

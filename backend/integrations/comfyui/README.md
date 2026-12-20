@@ -8,11 +8,11 @@ The host retains its native queue and lifecycle. To load Creative Canvas alongsi
 
 ### Shared cloud queue
 
-On a cooperative ComfyUI host with per-prompt interruption and the default worker setting, create `user/daelab/cloud-concurrency.json` containing `{"version":1,"enabled":true}` and restart. Remove it or set `enabled` to `false` and restart to restore the original scheduling. No host files change.
+See [installation and diagnostics](../../../docs/INSTALLATION.md#云端任务并发) for supported layouts, defaults and the opt-out. Each package ships the same `cloud_concurrency.py` and `paired_install.py`. Registration joins the host instance in either load order. `bootstrap.py` validates ownership before registering contested nodes.
 
-`cloud_concurrency.py` enables ten cloud slots per server and retains one ordinary workflow at a time. Studio media and text dispatch share capacity with supported CNL badge, exhibition and edit graphs. CNL supplies the graph classification when installed. Mixed graphs still require local admission. Independent remote rows can overlap. Explicit review, permit and prior-result dependencies remain ordered.
+`CloudQueue` selects runnable prompts under the native queue mutex. Authenticated Studio dispatch and native execution share the same reservation. CNL supplies its application classifier and uses the same budget for direct text work. Failure on one branch holds that prompt's reservations until sibling calls finish. Local and unrecognized graphs retain one ordinary lane.
 
-`GET /daelab/studio/capabilities` returns `cloudConcurrency`. A null value means the policy is inactive. `active` counts occupied slots, `queued` counts waiting Studio dispatches and `nativePending` counts queued cloud prompts. One native prompt may reserve multiple slots. Interrupting local polling leaves remote billing and completion uncertain.
+`GET /daelab/studio/capabilities` returns `cloudConcurrency` or null if disabled. The shared diagnostic reports occupied slots in `active`, waiting direct dispatches in `queued` and pending native cloud prompts in `nativePending`. One prompt can use multiple slots.
 
 Focused checks, from the repository root:
 
