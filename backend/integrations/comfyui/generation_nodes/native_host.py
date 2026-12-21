@@ -1,4 +1,5 @@
 """The only owner of Comfy prompt queue and interruption APIs in generation."""
+from datetime import datetime
 import time
 import uuid
 
@@ -44,6 +45,71 @@ class ComfyNativeQueue:
     @staticmethod
     def _owned(item, task_id, owner):
         return len(item) > 3 and item[1] == task_id and item[3].get('creative_studio_request_id') == owner
+
+    @classmethod
+    def _failed_video(cls, entry, job):
+        """Return the original failure time only for the frozen, owned SaveVideo graph."""
+        status = (entry or {}).get('status') or {}
+        if status.get('status_str') != 'error' or status.get('completed') or entry.get('outputs'):
+            return None
+        task_id = job['provider_task_id']
+        prompt = entry.get('prompt', ())
+        prepared = job['snapshot']['prepared']
+        if (len(prompt) != 5 or not cls._owned(prompt, task_id, job['request_id'])
+                or prepared['native_task_id'] != task_id or prompt[2] != prepared['graph']
+                or prompt[2].get('save', {}).get('class_type') != 'SaveVideo'):
+            return None
+        messages = status.get('messages', ())
+        failures = [data for event, data in messages if event == 'execution_error']
+        if (len(failures) != 1 or failures[0].get('prompt_id') != task_id
+                or any(event in {'execution_success', 'execution_interrupted'} for event, _ in messages)):
+            return None
+        return failures[0].get('timestamp')
+
+    def _reconcile_history(self, job, resolve_output):
+        """Complete the existing entry without executing the prompt or reviving cleared history."""
+        queue = self.server.prompt_queue
+        mutex = getattr(queue, 'mutex', None)
+        task_id = job['provider_task_id']
+        if mutex is None or not task_id:
+            return
+        with mutex:
+            entry = getattr(queue, 'history', {}).get(task_id)
+            failed_at = self._failed_video(entry, job)
+            if not isinstance(failed_at, int):
+                return
+
+        # Recovery can finish on a different host. Use its commit time, and
+        # check the local file outside the queue lock before publishing it.
+        completed_at = int(datetime.fromisoformat(job['updated_at']).timestamp() * 1000)
+        if failed_at > completed_at:
+            return
+        output = resolve_output(job)
+        if not output:
+            return
+        with mutex:
+            if queue.history.get(task_id) is not entry or self._failed_video(entry, job) != failed_at:
+                return
+            running, pending = getattr(queue, 'currently_running', None), getattr(queue, 'queue', None)
+            if not isinstance(running, dict) or not isinstance(pending, list):
+                return
+            if any(item[1] == task_id for item in (*running.values(), *pending)):
+                return
+
+            # /api/jobs extracts execution_error independently of status_str.
+            # Preserve failure timing without exception text or signed URLs.
+            status = entry['status']
+            events = [event for event in status['messages'] if event[0] != 'execution_error']
+            events.append(('execution_success', {'prompt_id': task_id, 'timestamp': completed_at}))
+            meta = {'node_id': 'save', 'display_node': 'save', 'parent_node': None, 'real_node_id': 'save'}
+            queue.history[task_id] = {
+                **entry,
+                'status': {**status, 'status_str': 'success', 'completed': True, 'messages': events,
+                           'creative_studio_recovery': {'failed_at': failed_at}},
+                'outputs': {'save': {'images': [output], 'animated': (True,)}},
+                'meta': {**entry.get('meta', {}), 'save': meta},
+            }
+        self.server.queue_updated()
 
     @staticmethod
     def _progress(task_id):

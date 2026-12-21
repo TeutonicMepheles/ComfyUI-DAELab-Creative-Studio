@@ -146,6 +146,26 @@ class OriginalVideo:
                 receipt = self.jobs.partner_task(owner, native_id)
         return receipt
 
+    def verified_output(self, job):
+        """Resolve the registered asset of the original order, without a cloud read."""
+        receipt = self.jobs.partner_task(job['request_id'], job['provider_task_id'])
+        if not receipt or receipt['provider'] != job['provider'] or receipt.get('cancelled'):
+            return None
+        result = job['result']
+        if result['kind'] != 'assets' or len(result['items']) != 1:
+            return None
+        item = result['items'][0]
+        asset = self.assets.get(item['asset_id'])
+        if asset['kind'] != 'video':
+            return None
+        ref = next(r for r in asset['references'] if r['reference_id'] == item['reference_id'])
+        if ref['root_key'] != 'output':
+            return None
+        self.assets.validate_result_receipt(result)
+        _, relative = self.assets.resolve_reference('output', ref['relative_path'])
+        folder, _, name = relative.rpartition('/')
+        return {'filename': name, 'subfolder': folder, 'type': 'output'}
+
     def usable_native_video(self, observation):
         try:
             for item in observation.files:

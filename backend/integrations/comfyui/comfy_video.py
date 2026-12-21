@@ -66,6 +66,10 @@ class ComfyVideoQueue(ComfyNativeQueue):
         super().__init__(*args, **kwargs)
         self.originals = originals
 
+    def publish_recovered_video(self, job):
+        if self.originals is not None:
+            self._reconcile_history(job, self.originals.verified_output)
+
     @staticmethod
     def require_auth():
         if not _submission_auth.get():

@@ -11,6 +11,7 @@ import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 import json
+import logging
 import re
 import uuid
 import weakref
@@ -50,6 +51,7 @@ class GenerationService:
         self.jobs, self.assets = jobs, assets
         self.providers = dict(providers or {})
         self.enabled_remote_providers = set()
+        self.on_video_recovered = None
         self.admission = admission
         self.resources = resources if resources is not None else ResourceAdmission(jobs=jobs)
         self.poll_interval, self.poll_limit = poll_interval, poll_limit
@@ -460,6 +462,16 @@ class GenerationService:
                     return (await complete_blocking(self._transition, current, 'needs_recovery', error_code='tracking_unavailable'))
                 return current
 
+    def _sync_recovered_video(self, job):
+        if (self.on_video_recovered is None or job['state'] != 'succeeded'
+                or job['provider'] not in {SeedanceProvider.id, MinimaxProvider.id}):
+            return
+        try:
+            self.on_video_recovered(job)
+        except Exception as exc:
+            # Native history is optional. A closed host must never undo a paid result.
+            logging.getLogger(__name__).warning('Recovered video history unavailable (%s)', type(exc).__name__)
+
     async def _observe(self, job, observation):
         if not isinstance(observation, Observation) or observation.state not in {'submitted', 'running', 'succeeded', 'failed', 'cancelled', 'unknown'}:
             raise InvalidInput('Provider returned an invalid observation.')
@@ -543,7 +555,9 @@ class GenerationService:
             current = self.jobs.get(job['request_id'])
             if current['state'] in TERMINAL_STATES:
                 return current
-            return self._transition(current, 'succeeded', result=receipt)
+            committed = self._transition(current, 'succeeded', result=receipt)
+            self._sync_recovered_video(committed)
+            return committed
         try:
             return await complete_blocking(finish)
         except RewriteResultError as error:
@@ -969,6 +983,8 @@ class GenerationService:
                 receipt = job['result']
                 if receipt['kind'] == 'assets':
                     self._verify_display_receipt(request_id, receipt)
+                    # Another host may have completed recovery against the shared ledger.
+                    self._sync_recovered_video(job)
                 result['receipt'] = receipt
                 if receipt['kind'] == 'text':
                     result['result'] = receipt['text']
