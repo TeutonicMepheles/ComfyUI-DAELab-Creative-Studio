@@ -103,9 +103,15 @@ def publish(assets, path, relative, digest):
     try:
         os.link(path, target)
     except FileExistsError:
-        with target.open('rb') as existing:
-            if hashlib.file_digest(existing, 'sha256').hexdigest() != digest:
-                raise ValueError('Existing output differs from original video')
+        if target.is_file() and target.stat().st_size == path.stat().st_size:
+            with target.open('rb') as existing:
+                if hashlib.file_digest(existing, 'sha256').hexdigest() == digest:
+                    return normalized
+        # Preserve a changed user file. The temporary file already has a
+        # unique local name. Publish a distinct hard link without overwriting.
+        alternate = relative[:-4] + '-' + path.stem.removeprefix('.recover-') + '.mp4'
+        target, normalized = assets.resolve_reference('output', alternate, must_exist=False)
+        os.link(path, target)
     return normalized
 
 

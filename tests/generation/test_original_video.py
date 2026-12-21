@@ -230,6 +230,61 @@ class VideoRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['cancel_requested'])
         self.assertEqual(len(list((self.root / 'output').rglob('*.mp4'))), 1)
 
+    async def test_two_hosts_cannot_download_or_close_one_order_twice(self):
+        self.service.owner_session = 'first'
+        await self.submitted()
+        first = self.service
+        self.build()
+        self.service.owner_session = 'second'
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def download(*args):
+            entered.set()
+            await release.wait()
+            return await self.download(*args)
+
+        with patch.object(original, 'download', download), patch.object(original, 'read_status',
+                side_effect=[self.complete(), {'id': 'original', 'status': 'expired'}]) as status:
+            winner = asyncio.create_task(self.authorized(lambda: first.recover(self.request)))
+            await asyncio.wait_for(entered.wait(), 5)
+            try:
+                second = await asyncio.wait_for(self.recover(), 5)
+            finally:
+                release.set()
+                final = await winner
+            self.assertEqual(second['state'], 'needs_recovery')
+            self.assertFalse(self.service._workers)
+            self.assertEqual((final['state'], final['recovery_count']), ('succeeded', 1))
+            status.assert_awaited_once()
+
+    async def test_restart_does_not_interfere_with_a_live_recovery_tracker(self):
+        from backend.jobs.host_lock import reconcile_owned_restart
+
+        self.service.owner_session = 'former'
+        await self.submitted()
+        self.service.owner_session = 'tracker'
+        directory = self.jobs.database.path.parent / 'studio.hosts'
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def status(*args):
+            if not entered.is_set():
+                entered.set()
+                return {'id': 'original', 'status': 'running'}
+            await release.wait()
+            return self.complete()
+
+        with patch.object(original, 'read_status', status), patch.object(original, 'download', self.download), \
+                patch.object(original, 'time', SimpleNamespace(monotonic=iter([0, 0, 10]).__next__)):
+            self.assertEqual((await self.recover())['state'], 'running')
+            try:
+                report = reconcile_owned_restart(self.jobs, directory, current_session='third')
+                self.assertNotIn(self.request, report['reconciled'])
+                self.assertEqual(self.jobs.get(self.request)['state'], 'running')
+            finally:
+                release.set()
+                await self.service.wait_idle()
+        self.assertEqual(self.service.public(self.request)['state'], 'succeeded')
+
     async def test_racing_reconciliation_does_not_publish_without_a_claim(self):
         await self.submitted()
 
@@ -258,6 +313,18 @@ class VideoRecoveryTests(unittest.IsolatedAsyncioTestCase):
             result = await self.recover()
         self.assertEqual((result['state'], result['error_code']), ('needs_recovery', 'result_unverified'))
         self.assertNotIn('receipt', self.service.public(self.request))
+        with self.jobs.database.read() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM asset_provenance').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM asset_references').fetchone()[0], 0)
+        changed, = (self.root / 'output').rglob('*.mp4')
+        before = changed.read_bytes()
+        with patch.object(original, 'read_status', return_value=self.complete()), \
+                patch.object(original, 'download', self.download):
+            final = await self.recover()
+        self.assertEqual(final['state'], 'succeeded')
+        self.assertEqual(changed.read_bytes(), before)
+        self.assertNotEqual(final['result']['items'][0]['sha256'], hashlib.sha256(before).hexdigest())
+        self.assertEqual(self.server.number, 1)
 
     async def test_missing_native_success_file_uses_original_receipt(self):
         await self.submitted()

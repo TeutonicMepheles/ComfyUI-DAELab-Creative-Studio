@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 from ..contracts.errors import Conflict, InvalidInput, InvalidTransition, MissingRecord
 from ..contracts.validation import clean_json, digest, identity
+from ..jobs.host_lock import recovery_lock
 from ..jobs.ledger import TERMINAL_STATES
 from ..providers.contracts import Observation, ProviderUnavailable, RecoveryLoginRequired, SubmissionRejected, SubmissionUncertain
 from ..providers.parameters import BASE_IMAGE_MODEL, BASE_REFERENCE_VIDEO_MODEL, BASE_VIDEO_MODEL, IMAGE_MODEL, VIDEO_MODEL, REFERENCE_VIDEO_MODEL, QWEN_MODEL
@@ -343,6 +344,7 @@ class GenerationService:
             if not worker.cancelled():
                 worker.exception()  # facts and error codes are already retained in the ledger
         task.add_done_callback(completed)
+        return task
 
     async def wait_idle(self):
         while self._workers:
@@ -533,9 +535,9 @@ class GenerationService:
                     # directory case. Match the catalog's rooted canonical path,
                     # which also performs the existing traversal/containment checks.
                     _file, relative = self.assets.resolve_reference('output', file['path'])
-                    asset = self.assets.register_file('output', relative, kind=file['kind'], provenance={'request_id': job['request_id'], 'provider_task_id': observation.task_id})
-                    if 'sha256' in file and file['sha256'] != asset['content_sha256']:
-                        raise InvalidInput('Registered media differs from the verified download.')
+                    verified = {'expected_sha256': file['sha256']} if 'sha256' in file else {}
+                    asset = self.assets.register_file('output', relative, kind=file['kind'], **verified,
+                                                      provenance={'request_id': job['request_id'], 'provider_task_id': observation.task_id})
                     refs.append(next(r['reference_id'] for r in asset['references'] if r['root_key'] == 'output' and r['relative_path'] == relative))
                 receipt = self.assets.result_receipt(refs)
             current = self.jobs.get(job['request_id'])
@@ -597,25 +599,50 @@ class GenerationService:
                 return (await complete_blocking(self._transition, current, 'needs_recovery', error_code='query_unavailable'))
             return current
 
+    def _resume_tracking(self, request_id, lease):
+        tracker = self._schedule(request_id, self._track_original(request_id))
+        if lease is not None:
+            if tracker is None:
+                lease.release()
+            else:
+                # A task cancelled before its coroutine enters still releases the lease.
+                tracker.add_done_callback(lambda _: lease.release())
+
+    def _tracked_elsewhere(self, request_id):
+        worker = self._workers.get(request_id)
+        return worker is not None and worker is not asyncio.current_task() and not worker.done()
+
     async def recover(self, request_id):
+        lease = None
         try:
-            current = await complete_blocking(self.jobs.get, request_id)
-            worker = self._workers.get(request_id)
-            if worker is not None and worker is not asyncio.current_task() and not worker.done():
-                return current  # Dispatch already owns and tracks this execution.
-            if self.owner_session and current['state'] in {'submitting', 'submitted', 'running', 'fetching'}:
-                owner = await complete_blocking(self.jobs.current_attempt_owner_session, request_id)
-                if owner and owner != self.owner_session:
-                    return current  # Another host's queue is not evidence about this task.
-            job = await self._recover(request_id)
-            if job['state'] in {'submitted', 'running'} and job['provider_task_id']:
-                task = self._workers.get(request_id)
-                if task is asyncio.current_task():
-                    task.add_done_callback(lambda _: self._schedule(request_id, self._track_original(request_id)))
-                else:
-                    self._schedule(request_id, self._track_original(request_id))
-            return job
+            if self._tracked_elsewhere(request_id):
+                return await complete_blocking(self.jobs.get, request_id)
+            async with self._lock(request_id):
+                job = await complete_blocking(self.jobs.get, request_id)
+                if self._tracked_elsewhere(request_id) or job['state'] in TERMINAL_STATES or job['state'] == 'pending':
+                    return job
+                if self.owner_session and job['state'] in {'submitting', 'submitted', 'running', 'fetching'}:
+                    owner = await complete_blocking(self.jobs.current_attempt_owner_session, request_id)
+                    if owner and owner != self.owner_session:
+                        return job  # Another host's queue is not evidence about this task.
+                if job['provider'] in {SeedanceProvider.id, MinimaxProvider.id}:
+                    lease = recovery_lock(self.jobs, request_id)
+                    acquired = await complete_blocking(lease.acquire)
+                    job = await complete_blocking(self.jobs.get, request_id)
+                    if not acquired or job['state'] in TERMINAL_STATES:
+                        return job  # A competing host must not launch another tracker.
+                job = await self._recover(job)
+                if job['state'] in {'submitted', 'running'} and job['provider_task_id']:
+                    task = self._workers.get(request_id)
+                    if task is asyncio.current_task():
+                        task.add_done_callback(lambda _, held=lease: self._resume_tracking(request_id, held))
+                    else:
+                        self._resume_tracking(request_id, lease)
+                    lease = None  # The tracker now owns release, including on cancellation.
+                return job
         finally:
+            if lease is not None:
+                lease.release()
             await self._release_terminal_capacity(request_id)
 
     async def _track_original(self, request_id):
@@ -688,35 +715,28 @@ class GenerationService:
             raise ProviderUnavailable('暂时无法查询原视频，已保留原任务，未重新提交生成。')
         return await self._apply_observation(claimed, original)
 
-    async def _recover(self, request_id):
-        async with self._lock(request_id):
-            job = (await complete_blocking(self.jobs.get, request_id))
-            # Concurrent callers can both arrive before the first tracker starts.
-            worker = self._workers.get(request_id)
-            if worker is not None and worker is not asyncio.current_task() and not worker.done():
-                return job
-            if job['state'] in TERMINAL_STATES or job['state'] == 'pending':
-                return job
-            availability = self._recovery_availability(job)
-            if not availability['available']:
-                if availability['reason'] == 'recovery_limit_reached':
-                    raise InvalidTransition(availability['message'])
-                return job  # Read-only response carries the explicit unqueryable reason.
-            provider = self._owner(job)
-            action = (await complete_blocking(self.jobs.recovery_action, request_id, supports_query=provider.supports_query, supports_idempotency_lookup=provider.supports_lookup))['action']
-            if action == 'manual_reconciliation':
-                return job
-            if job['state'] in {'unknown', 'needs_recovery', 'fetching'}:
-                if job['provider'] in {SeedanceProvider.id, MinimaxProvider.id}:
-                    return await self._recover_video(job, provider, action)
-                job = (await complete_blocking(self.jobs.claim_recovery, request_id, expected_version=job['version']))
-            if action == 'lookup_original_request':
-                try:
-                    observation = await provider.lookup(request_id, job['snapshot'])
-                except Exception:
-                    raise ProviderUnavailable('暂时无法查询原任务，请稍后核对；原任务状态和已有结果已保留，未重新提交生成。') from None
-                return await self._observe(job, observation) if observation is not None else job
-            return await self._query(job, provider, report_failure=True)
+    async def _recover(self, job):
+        request_id = job['request_id']
+        availability = self._recovery_availability(job)
+        if not availability['available']:
+            if availability['reason'] == 'recovery_limit_reached':
+                raise InvalidTransition(availability['message'])
+            return job  # Read-only response carries the explicit unqueryable reason.
+        provider = self._owner(job)
+        action = (await complete_blocking(self.jobs.recovery_action, request_id, supports_query=provider.supports_query, supports_idempotency_lookup=provider.supports_lookup))['action']
+        if action == 'manual_reconciliation':
+            return job
+        if job['state'] in {'unknown', 'needs_recovery', 'fetching'}:
+            if job['provider'] in {SeedanceProvider.id, MinimaxProvider.id}:
+                return await self._recover_video(job, provider, action)
+            job = (await complete_blocking(self.jobs.claim_recovery, request_id, expected_version=job['version']))
+        if action == 'lookup_original_request':
+            try:
+                observation = await provider.lookup(request_id, job['snapshot'])
+            except Exception:
+                raise ProviderUnavailable('暂时无法查询原任务，请稍后核对；原任务状态和已有结果已保留，未重新提交生成。') from None
+            return await self._observe(job, observation) if observation is not None else job
+        return await self._query(job, provider, report_failure=True)
 
     async def retry_local(self, request_id, new_request_id):
         """Explicit new execution after a confirmed stop; never recovery replay."""
