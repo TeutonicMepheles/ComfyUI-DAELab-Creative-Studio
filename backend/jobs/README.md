@@ -6,6 +6,8 @@ ledger.py owns transitions, attempts, events and scoped discovery over contracts
 
 The ledger records truth; admission schedules capacity and the native host executes. UI undo cannot rewind facts.
 
+A `partner_receipt` event binds the native prompt and remote receipt to one attempt without changing the submission version. A conflicting receipt is rejected. Credentials and media URLs are excluded.
+
 Focused checks, from the repository root:
 
 ```powershell

@@ -67,7 +67,10 @@ def register_core_services(server, *, user_directory, input_directory, output_di
     from .cloud_concurrency import install_cloud_queue
     from .comfy_video import _submission_auth
     from .generation_nodes.cloud_queue import studio_requirements
-    install_cloud_queue(server, user_directory,
-                        studio=(instance.resources, studio_requirements, _submission_auth.get))
+    policy = install_cloud_queue(server, user_directory,
+                                 studio=(instance.resources, studio_requirements, _submission_auth.get))
+    if getattr(policy, 'partner', None) is not None:
+        policy.partner.record_video = instance.jobs.record_partner_task
+        policy.partner.record_cancelled = instance.jobs.record_partner_task
     server._creative_studio_services = instance
     return instance

@@ -1,6 +1,7 @@
 """Durable task facts and submission claims, not a scheduler or execution engine."""
 
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -90,6 +91,44 @@ class JobLedger:
             return False
         connection.execute("INSERT INTO job_events(request_id,event_id,version,event_type,detail_json,created_at) VALUES(?,?,?,?,?,?)", (request_id, event_id, version, event_type, detail_json, _now()))
         return True
+
+    @staticmethod
+    def _partner_identity(job, native_id):
+        request_id = job['request_id']
+        if (job['execution_kind'] != 'remote' or not job['attempt']
+                or job['snapshot'].get('request_id') != request_id
+                or native_id != str(uuid.uuid5(uuid.NAMESPACE_URL, 'creative-studio:' + request_id))
+                or job['snapshot'].get('prepared', {}).get('native_task_id') != native_id
+                or job['provider_task_id'] not in (None, native_id)):
+            raise Conflict("Partner receipt does not belong to the current native execution.")
+
+    def record_partner_task(self, request_id, native_id, provider, remote_id, *, cancelled=False):
+        """Attach a remote receipt to this attempt without replacing its native task ID."""
+        if not isinstance(remote_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', remote_id):
+            raise InvalidInput("Invalid partner task identity.")
+        with self.database.transaction() as connection:
+            job = self._get(connection, request_id)
+            self._partner_identity(job, native_id)
+            if job['provider'] != provider or job['state'] in TERMINAL_STATES:
+                raise Conflict("Partner receipt does not belong to the current native execution.")
+            # The provider can respond before the dispatch worker persists its own ACK.
+            # Append a fact, do not race that worker with a second state transition.
+            self._event(connection, request_id, f"partner:{job['attempt']}", job['version'], 'partner_receipt',
+                        dict(native_id=native_id, provider=provider, remote_id=remote_id, cancelled=cancelled))
+
+    def partner_task(self, request_id, native_id):
+        with self.database.read() as connection:
+            job = self._get(connection, request_id)
+            self._partner_identity(job, native_id)
+            row = connection.execute(
+                "SELECT detail_json FROM job_events WHERE request_id=? AND event_id=? AND event_type='partner_receipt'",
+                (request_id, f"partner:{job['attempt']}")).fetchone()
+            if not row:
+                return None
+            receipt = json.loads(row['detail_json'])
+            if receipt['native_id'] != native_id or receipt['provider'] != job['provider']:
+                raise Conflict("Partner receipt and native task have different owners.")
+            return receipt
 
     def begin_submission(self, request_id, *, expected_version, owner_session=None):
         """Exactly one caller claims pending. Commit BEFORE calling a provider."""

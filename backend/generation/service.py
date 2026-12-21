@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from ..contracts.errors import Conflict, InvalidInput, InvalidTransition, MissingRecord
 from ..contracts.validation import clean_json, digest, identity
 from ..jobs.ledger import TERMINAL_STATES
-from ..providers.contracts import Observation, ProviderUnavailable, SubmissionRejected, SubmissionUncertain
+from ..providers.contracts import Observation, ProviderUnavailable, RecoveryLoginRequired, SubmissionRejected, SubmissionUncertain
 from ..providers.parameters import BASE_IMAGE_MODEL, BASE_REFERENCE_VIDEO_MODEL, BASE_VIDEO_MODEL, IMAGE_MODEL, VIDEO_MODEL, REFERENCE_VIDEO_MODEL, QWEN_MODEL
 from ..providers.native_text import PE_MODEL, PE_PROVIDER
 from ..providers.native_27b import QWEN_27B_MODEL, QWEN_27B_PROVIDER
@@ -491,10 +491,13 @@ class GenerationService:
         if observation.state == 'cancelled':
             native_stop = (job['execution_kind'] == 'local'
                            and (observation.metadata or {}).get('native_interrupted') is True)
-            if not job['cancel_requested'] and not native_stop:
+            partner_stop = (job['execution_kind'] == 'remote'
+                            and job['provider'] in {ComfyImageProvider.id, SeedanceProvider.id, MinimaxProvider.id}
+                            and (observation.metadata or {}).get('partner_cancelled') is True)
+            if not job['cancel_requested'] and not (native_stop or partner_stop):
                 return (await complete_blocking(self._transition, job, 'failed', error_code='native_execution_stopped'))
             return await complete_blocking(self._confirm_cancelled, job['request_id'],
-                provider_id=job['provider'], task_id=observation.task_id, native_stop=native_stop,
+                provider_id=job['provider'], task_id=observation.task_id, native_stop=native_stop, partner_stop=partner_stop,
                 confirmation='owned_native_execution_stopped' if job['execution_kind'] == 'local' else 'provider_cancelled')
         if observation.state == 'failed':
             return (await complete_blocking(self._transition, job, 'failed', error_code=observation.error_code or 'provider_failed'))
@@ -658,6 +661,20 @@ class GenerationService:
             if action == 'manual_reconciliation':
                 return job
             if job['state'] in {'unknown', 'needs_recovery', 'fetching'}:
+                if job['provider'] in {SeedanceProvider.id, MinimaxProvider.id}:
+                    # A rejected login is not a lookup. Keep the original worker lock
+                    # throughout the GET and CAS before attaching any observation.
+                    try:
+                        original = (await provider.lookup(request_id, job['snapshot']) if action == 'lookup_original_request'
+                                    else await provider.query(job['provider_task_id'], job['snapshot']))
+                    except RecoveryLoginRequired:
+                        raise
+                    except Exception:
+                        original = None
+                    job = await complete_blocking(self.jobs.claim_recovery, request_id, expected_version=job['version'])
+                    if original is None:
+                        raise ProviderUnavailable('暂时无法查询原视频，已保留原任务，未重新提交生成。')
+                    return await self._apply_observation(job, original)
                 job = (await complete_blocking(self.jobs.claim_recovery, request_id, expected_version=job['version']))
             if action == 'lookup_original_request':
                 try:
@@ -780,7 +797,7 @@ class GenerationService:
                 task_id=job['provider_task_id'], confirmation='owned_native_execution_stopped' if job['execution_kind'] == 'local' else 'provider_cancelled')
         return (await complete_blocking(self.jobs.get, request_id))
 
-    def _confirm_cancelled(self, request_id, *, provider_id, task_id, confirmation, native_stop=False):
+    def _confirm_cancelled(self, request_id, *, provider_id, task_id, confirmation, native_stop=False, partner_stop=False):
         """CAS against fresh facts without repeating the external cancellation.
 
         The normal observer can advance the same job while cancellation is in
@@ -800,7 +817,8 @@ class GenerationService:
                 if not current['cancel_requested']:
                     # Native queue controls bypass Studio's HTTP endpoint. Mirror
                     # the owned history event without interrupting a second time.
-                    if not native_stop or current['execution_kind'] != 'local':
+                    if not ((native_stop and current['execution_kind'] == 'local') or
+                            (partner_stop and current['execution_kind'] == 'remote')):
                         raise InvalidTransition('The original task has no cancellation intent.')
                     if current.get('control_intent') is None:
                         current = self.jobs.record_control(request_id, 'interrupt',
@@ -859,6 +877,8 @@ class GenerationService:
                   'updatedAt': int(datetime.fromisoformat(job['updated_at']).timestamp() * 1000), 'inputFingerprint': job['fingerprint'], 'source': job['source'],
                   'controls': self._controls(job)}
         result['recovery'] = self._recovery_availability(job)
+        if result['recovery']['available'] and job['provider'] in {SeedanceProvider.id, MinimaxProvider.id}:
+            result['recovery']['comfyVideo'] = True
         if control_intent == 'pause' and job['state'] == 'pending':
             result['phase'] = 'paused'
         if control_intent == 'stop' and job['state'] == 'pending':
@@ -884,7 +904,11 @@ class GenerationService:
         if self._barrier(job):
             result.update(preparation=job['snapshot']['preparation'], error=job['snapshot']['rejectionCode'],
                           phase='needs_input' if result['replacementAllowed'] else 'needs_recovery')
-        if job['cancel_requested'] and job['state'] in {'submitting', 'submitted', 'running', 'fetching'} and not legacy_unattributed and not self._barrier(job):
+        # Partner cancellation can be refused. Continue showing the actual running
+        # state until the server confirms a stop or returns the original output.
+        if (job['cancel_requested'] and job['state'] in {'submitting', 'submitted', 'running', 'fetching'}
+                and job['provider'] not in {ComfyImageProvider.id, SeedanceProvider.id, MinimaxProvider.id}
+                and not legacy_unattributed and not self._barrier(job)):
             result['phase'] = 'interrupting' if control_intent == 'interrupt' else 'pausing'
         if job['state'] == 'succeeded':
             try:
