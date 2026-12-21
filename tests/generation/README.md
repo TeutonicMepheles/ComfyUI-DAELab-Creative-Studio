@@ -12,6 +12,8 @@ Temporary SQLite and real synthetic media validation exercise product boundaries
 
 `test_partner_receipts.py` exercises interruption during dispatch and provider cancellation outcomes. `test_original_video.py` covers competing owners and hosts, cancellation during lookup, expired login, legacy receipts, missing files and video integrity. Both use offline fixtures.
 
+`test_recovered_history.py` checks H3 history reconciliation, receipt verification, concurrent status reads, ownership changes, cleared history and notification failure. `test_original_video.py` also verifies completion after resumed Seedance polling.
+
 Focused checks, from the repository root:
 
 ```powershell
