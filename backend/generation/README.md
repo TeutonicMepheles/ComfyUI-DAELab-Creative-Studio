@@ -10,6 +10,8 @@ Cloud capacity limits live dispatch workers. With the [shared native queue](../i
 
 [Video recovery](../../docs/INSTALLATION.md#取消和取回原视频) uses the original execution under its worker lock. A rejected login leaves the lookup budget unchanged. A running response resumes observation without a new submission. A request-specific OS lock protects lookup, polling and retrieval across hosts sharing the ledger. The worker claims a completed lookup before downloading. The catalog checks the download hash before registration.
 
+A successful commit notifies the host about a verified video. A verified status read can reconcile an existing failed entry when a different host completed the same order. This notification has no submission path. An unavailable host cannot roll back the ledger.
+
 Resolve incoming native/view paths through AssetCatalog before matching stored references. Windows case and separator aliases must keep the same rooted identity; never replace this with string lowercasing or a bypass of receipt ownership.
 
 A live dispatch owns its observer. Reopening reads its current ledger state. Recovery of a confirmed original execution can resume polling that provider task ID. It never submits a replacement.

@@ -5,9 +5,10 @@ from io import BytesIO
 import json
 from pathlib import Path
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 
 import av
@@ -38,7 +39,11 @@ def mp4(color=90):
     return data.getvalue()
 
 
-class VideoRecoveryTests(unittest.IsolatedAsyncioTestCase):
+class VideoRecoveryFixture(unittest.IsolatedAsyncioTestCase):
+    provider_type = SeedanceProvider
+    schema = staticmethod(schema)
+    model = 'Seedance 2.5'
+    settings = {'enableSound': 'off'}
     request = 'recover-owned'
     url = 'https://storage.googleapis.com/synthetic.mp4?signature=redacted'
 
@@ -59,9 +64,10 @@ class VideoRecoveryTests(unittest.IsolatedAsyncioTestCase):
             return True, None, ['save'], {}
 
         self.queue = ComfyVideoQueue(self.server, validate, originals=self.original)
-        self.provider = SeedanceProvider(schema=schema, queue=self.queue, media_input=lambda _: '')
+        self.provider = self.provider_type(schema=self.schema, queue=self.queue, media_input=lambda _: '')
         self.service = GenerationService(self.jobs, self.core.assets, providers={self.provider.id: self.provider},
                                          poll_limit=2, poll_interval=0)
+        self.service.on_video_recovered = self.queue.publish_recovered_video
         self.service.enabled_remote_providers.add(self.provider.id)
 
     async def authorized(self, callback, *, recovery=True, token='synthetic-key'):
@@ -71,8 +77,8 @@ class VideoRecoveryTests(unittest.IsolatedAsyncioTestCase):
         return await authenticated_submission(call, recovery=recovery)(SimpleNamespace(headers=headers))
 
     async def submitted(self, *, receipt=True):
-        data = {'config': {'model': 'Seedance 2.5', 'kind': 'video', 'mode': 'text2video',
-                           'settings': {'enableSound': 'off'}}, 'segments': [{'type': 'text', 'text': 'synthetic'}]}
+        data = {'config': {'model': self.model, 'kind': 'video', 'mode': 'text2video',
+                           'settings': dict(self.settings)}, 'segments': [{'type': 'text', 'text': 'synthetic'}]}
         self.items = [{'requestId': self.request, 'input': data, 'source': {}}]
         await self.authorized(lambda: self.service.submit(self.items), recovery=False)
         await self.service.wait_idle()
@@ -98,6 +104,25 @@ class VideoRecoveryTests(unittest.IsolatedAsyncioTestCase):
         handle.write(data)
         return hashlib.sha256(data).hexdigest()
 
+    async def failed_history(self):
+        """Use the host's redacted five-field prompt, never transient auth."""
+        await self.submitted()
+        queue = self.server.prompt_queue
+        queue.mutex = threading.Lock()
+        queue.currently_running, queue.queue = {}, queue.pending
+        self.server.queue_updated = Mock()
+        prompt = queue.history[self.native]['prompt'][:5]
+        failure = {'prompt_id': self.native, 'node_id': 'generate', 'timestamp': 420,
+                   'exception_type': 'Exception', 'exception_message': 'private diagnostic'}
+        queue.history[self.native] = {
+            'prompt': prompt, 'outputs': {}, 'meta': {},
+            'status': {'status_str': 'error', 'completed': False, 'messages': [
+                ('execution_start', {'prompt_id': self.native, 'timestamp': 410}),
+                ('execution_error', failure)]}}
+        return queue.history[self.native]
+
+
+class VideoRecoveryTests(VideoRecoveryFixture):
     async def test_reopen_ledger_expired_auth_and_repeat_recovery_never_create(self):
         await self.submitted()
         self.server.prompt_queue = NativeQueue()
@@ -130,7 +155,7 @@ class VideoRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(secret, stored)
 
     async def test_running_original_inherits_scoped_session_until_completion(self):
-        await self.submitted()
+        await self.failed_history()
         running = {'id': 'original', 'status': 'running'}
         with patch.object(original, 'read_status', side_effect=[running, self.complete()]) as status, \
                 patch.object(original, 'download', self.download), \
@@ -139,6 +164,7 @@ class VideoRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([item['state'] for item in results], ['running', 'running'])
             await self.service.wait_idle()
             self.assertEqual(status.await_count, 2)
+        self.assertEqual(self.server.prompt_queue.history[self.native]['status']['status_str'], 'success')
         self.assertEqual(self.service.public(self.request)['state'], 'succeeded')
         self.assertEqual(self.server.number, 1)
 

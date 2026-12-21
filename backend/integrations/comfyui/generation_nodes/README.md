@@ -19,3 +19,5 @@ python -m unittest discover -s tests/generation -p "test_*.py" -v
 ```
 
 Cancellation checks both task and request under the queue mutex. When the host provides a per-prompt interrupt hook, it can stop one owned run while other prompts are waiting. Legacy global interruption requires exactly one owned runner. Native history confirms the final state.
+
+For [recovered Partner videos](../../../../docs/INSTALLATION.md#取消和取回原视频), `native_host.py` replaces a matching failed entry under the queue mutex after the ledger commits success. File checks and the native queue notification run outside the mutex. The adapter never inserts missing history or starts another execution.
