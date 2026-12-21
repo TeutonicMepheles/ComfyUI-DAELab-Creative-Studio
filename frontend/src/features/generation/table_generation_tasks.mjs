@@ -3,7 +3,7 @@ import {generationTaskSnapshots,trackTaskCompletion} from './task_snapshots.mjs'
 import {createTableButton as button,tableIcon} from '../../ui/table_controls.mjs';
 import {GenerationSession,generationInputDigest} from './generation_session.js';
 import {request,modelCapabilities} from './table_generation_api.mjs';
-import {generationReportNeedsApply,generationReceipt,recoveryJob,isLocalGenerationModel,needsGenerationProject,isGeneration,generationRows,generationConfigField,rowGenerationConfig,generationInput,generationAttempts,applyGenerationResult,appendGenerationResult} from './table_generation_model.mjs';
+import {COMFY_VIDEO_MODELS,generationReportNeedsApply,generationReceipt,recoveryJob,isLocalGenerationModel,needsGenerationProject,isGeneration,generationRows,generationConfigField,rowGenerationConfig,generationInput,generationAttempts,applyGenerationResult,appendGenerationResult} from './table_generation_model.mjs';
 const el=(tag,parent,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;parent?.append(node);return node;};
 const phaseNames={checking:'正在读取任务状态',waiting:'等待提交',running:'生成中',pausing:'中止中',interrupting:'中止中',paused:'原任务已停止',interrupted:'已中止',stopped:'已停止后续提交',failed:'生成失败',needs_input:'待补充',needs_recovery:'执行状态待核实',complete:'已完成',stale:'输入已变化'};
 const stageNames={local_queued:'本机排队',local_generating:'本机生成',preparing:'准备中',submitting:'提交平台',writing_back:'等待写回',verifying:'核对原任务',downloading:'下载中'};
@@ -42,7 +42,20 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
   const stable=identity(),refs=[...(row?.meta?.studioGenerationRefs?.[fieldId]||[]),...(discoveredByTarget.get(targetKey(row?.id,fieldId))?.values()||[])];
   return [...new Map(refs.filter(ref=>ref?.source?.recordId===row?.id&&ref.source.fieldId===fieldId&&owns(ref,stable)).map(ref=>[ref.requestId,ref])).values()].sort((a,b)=>(a.source.createdAt||0)-(b.source.createdAt||0));
  };
- const reference=(row,fieldId)=>{const refs=targetReferences(row,fieldId),superseded=new Set(refs.map(ref=>ref.source.previous_request_id).filter(Boolean));return refs.filter(ref=>!superseded.has(ref.requestId)).at(-1);};
+ const currentReferences=(row,fieldId)=>{
+  const refs=targetReferences(row,fieldId),superseded=new Set(refs.map(ref=>ref.source.previous_request_id).filter(Boolean));
+  return refs.filter(ref=>!superseded.has(ref.requestId));
+ };
+ const openVideo=ref=>{
+  const report=live.get(ref.requestId);
+  if(!report)return COMFY_VIDEO_MODELS.includes(ref.model);
+  return (report.recovery?.comfyVideo||COMFY_VIDEO_MODELS.includes(ref.model))&&!session.canReplace(ref.requestId)&&
+   ['waiting','running','pausing','interrupting','checking','needs_recovery'].includes(report.phase);
+ };
+ const reference=(row,fieldId)=>{
+  const refs=currentReferences(row,fieldId),pending=refs.filter(openVideo);
+  return pending.filter(ref=>live.get(ref.requestId)?.phase==='needs_recovery').at(-1)||pending.at(-1)||refs.at(-1);
+ };
  const allReferences=()=>{const table=getTable(),stable=identity(),owned=new Set(table.fields.filter(field=>isGeneration(field)&&!Object.hasOwn(table.meta?.liveSource?.fields||{},field.id)).map(field=>field.id));const rows=new Set(table.records.map(row=>row.id));const refs=[...table.records.flatMap(row=>Object.values(row.meta?.studioGenerationRefs||{}).flat()),...discovered.values()];return [...new Map(refs.filter(ref=>owned.has(ref?.source?.fieldId)&&rows.has(ref.source.recordId)&&owns(ref,stable)).map(ref=>[ref.requestId,ref])).values()];};
  const identity=()=>editor.taskIdentity;
   const applyReports=(tickets,reports)=>editor.applyAsync(tickets,table=>{
@@ -71,11 +84,26 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
   discovered.set(ref.requestId,ref);const target=targetKey(ref.source.recordId,ref.source.fieldId),bucket=discoveredByTarget.get(target)||new Map();
   bucket.set(ref.requestId,ref);discoveredByTarget.set(target,bucket);
  }
- function ingest(response){
-  const accepted=[],touched=new Set();
+ function ingest(response,checks){
+  const accepted=[],touched=new Set(),granted=[];
   for(const report of response.jobs||[])if(session.ingest(report)){
    if(/^[a-f0-9]{64}$/.test(report.source?.inputDigest||''))remember({requestId:report.requestId,inputDigest:report.source.inputDigest,source:report.source,model:report.source.model});
    live.set(report.requestId,report);unconfirmedSubmissions.delete(report.requestId);missingRequests.delete(report.requestId);localErrors.delete(report.requestId);accepted.push(report);
+   const check=checks?.get(report.requestId);
+   if(check&&editor.canAsync(check.ticket)&&(
+      report.phase==='complete'&&report.state==='succeeded'&&report.result?.kind==='video'||
+      report.phase==='running'&&['submitted','running','fetching'].includes(report.state))){
+    session.watch(check.ref,check.ticket);
+    checks.delete(report.requestId);
+    if(!attemptTargets.has(report.requestId))granted.push(report.requestId);
+   }
+  }
+  if(granted.length>1){
+   const key='recovery:'+crypto.randomUUID();
+   attemptGroups.set(key,{ids:new Set(granted),received:new Set()});
+   for(const id of granted)attemptTargets.set(id,key);
+  }
+  for(const report of accepted){
    const target=attemptTargets.get(report.requestId);
    if(target){attemptGroups.get(target)?.received.add(report.requestId);touched.add(target);}
    else session.apply(report.requestId);
@@ -83,12 +111,13 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
   for(const target of touched){
    const group=attemptGroups.get(target),reports=[...group.received].map(id=>live.get(id)).filter(Boolean);
    if(!group||reports.length!==group.ids.size||reports.some(report=>['waiting','running','pausing'].includes(report.phase)))continue;
-   const completed=reports.filter(report=>report.phase==='complete').map(report=>report.requestId);
+   const completed=reports.filter(report=>report.phase==='complete'&&session.canApply(report.requestId)).map(report=>report.requestId);
    if(completed.length>1)session.applyMany(completed);else if(completed.length===1)session.apply(completed[0]);
    attemptGroups.delete(target);for(const id of group.ids)attemptTargets.delete(id);
   }
   if(accepted.length)onReports(accepted);
   for(const status of editor.root.querySelectorAll('.generation-cell-state'))status.remove();decorate();
+  return accepted;
  }
  async function fenceOriginal(fieldId,recordId){
   if(!alive||submitting)return;const captured=epoch,row=getTable().records.find(row=>row.id===recordId),ref=reference(row,fieldId),stable=identity();
@@ -112,36 +141,80 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
   onReports([{...ref,phase:'needs_recovery',error:message}]);
   return message;
  }
- // Only the user's explicit check of this video can authorize a fresh edit
- // after reload. Background discovery and polling never acquire a ticket.
- async function authorizeVideoCheck(ref,captured){
-  const {recordId,fieldId}=ref.source,table=getTable(),stable=identity();
-  const row=table.records.find(item=>item.id===recordId),report=live.get(ref.requestId);
-  if(!stable||!owns(ref,stable)||!row||row.values[fieldId]?.length||reference(row,fieldId)?.requestId!==ref.requestId||
-     report?.recovery?.comfyVideo!==true||report.phase!=='needs_recovery'||report.source.inputDigest!==ref.inputDigest)return;
-  const guard=editor.beginAsync({recordId,fieldId},crypto.randomUUID());
-  let granted=false;
+ // Only the explicit check of a restored row may write into its empty target.
+ // Capture the edit before IO, but grant it only after a matching, successful reply.
+ async function checkOriginals(fieldId,recordId,captured){
+  const table=getTable(),stable={...identity()},checks=new Map();
+  const current=()=>alive&&captured===epoch&&['documentId','tableId','nodeId'].every(key=>identity()?.[key]===stable[key]);
+  const rows=table.records.filter(row=>!recordId||row.id===recordId);
+  const refs=rows.flatMap(row=>{
+   const candidates=currentReferences(row,fieldId),pending=candidates.filter(openVideo);
+   return pending.length?pending:candidates.slice(-1);
+  });
+  if(!refs.length)throw new Error('旧回执只读；没有新任务账本引用');
   try{
-   let digest;
-   try{digest=await generationInputDigest(buildInput(table,fieldId,recordId));}catch{return;}
-   if(!alive||captured!==epoch||digest!==ref.inputDigest||guard.documentId!==ref.source.nodeId||!editor.canAsync(guard))return;
-   session.watch(ref,guard);granted=true;
-  }finally{if(!granted)editor.releaseAsync(guard);}
+   if(recordId&&!rows[0].values[fieldId]?.length){
+    const latest=reference(rows[0],fieldId);
+    for(const ref of refs){
+     const report=live.get(ref.requestId);
+     if(ref.source.createdAt!==latest.source.createdAt||report?.phase!=='needs_recovery'||
+        !report.recovery?.comfyVideo||report.source.inputDigest!==ref.inputDigest)continue;
+     const ticket=editor.beginAsync({recordId,fieldId},crypto.randomUUID());
+     checks.set(ref.requestId,{ref,ticket});
+    }
+    if(checks.size){
+     let digest;
+     try{digest=await generationInputDigest(buildInput(table,fieldId,recordId));}catch{/* Keep the check read-only. */}
+     for(const [id,{ref,ticket}] of checks)if(digest!==ref.inputDigest||ticket.documentId!==ref.source.nodeId){
+      checks.delete(id);editor.releaseAsync(ticket);
+     }
+    }
+   }
+   const existing=[],checked=[];
+   for(const ref of refs){
+    if(!current())return;
+    session.watch(ref);
+    try{
+     const response=await request('status',{requestIds:[ref.requestId]});
+     if(!current())return;
+     const report=ingest(response).find(item=>item.requestId===ref.requestId);
+     if(!report)throw new Error('原任务身份或状态已变化，请刷新后核对');
+     if(report.recovery?.available===false){
+      if(report.phase==='complete'&&checks.has(ref.requestId))checked.push(report);
+      else if(report.recovery.message||report.recovery.reason)notify(report.recovery.message||generationErrorText(report.recovery.reason));
+     }else existing.push(report);
+    }catch(error){
+     if(!current())return;
+     if(error.status===404&&error.code==='record_not_found')notify(recordMissing(ref));
+     else throw error;
+    }
+   }
+   // Keep independent orders separate so a failed lookup cannot grant its
+   // writeback or discard a different draw's confirmed receipt.
+   const ordinary=existing.filter(item=>!item.recovery?.comfyVideo).map(item=>item.requestId);
+   if(ordinary.length&&current()){
+    const response=await request('recover',{requestIds:ordinary});
+    if(!current())return;
+    ingest(response);
+   }
+   for(const report of existing.filter(item=>item.recovery?.comfyVideo)){
+    if(!current())return;
+    try{
+     const response=await request('recover',{requestIds:[report.requestId],comfyVideo:true});
+     if(!current())return;
+     const result=response.jobs?.find(item=>item.requestId===report.requestId);
+     if(result)checked.push(result);
+    }catch(error){if(current())notify(error.message);}
+   }
+   if(current()&&checked.length)ingest({jobs:checked},checks);
+  }finally{for(const {ticket} of checks.values())editor.releaseAsync(ticket);}
  }
  async function generate(fieldId,recordId=null,recover=false,unsubmittedOnly=false,allCurrentRows=false){
   if(!alive||submitting||!canGenerate())return;const captured=epoch;submitting=true;decorate();
   const guards=[];let prepared=[];
   try{
    if(!editor.nativeDocument||!identity())throw new Error('原生编辑会话尚未就绪，未提交');
-   if(recover){const refs=getTable().records.filter(row=>!recordId||row.id===recordId).map(row=>reference(row,fieldId)).filter(Boolean);if(!refs.length)throw new Error('旧回执只读；没有新任务账本引用');const existing=[];
-    if(recordId&&refs.length===1)await authorizeVideoCheck(refs[0],captured);
-    if(!alive||captured!==epoch)return;
-    for(const ref of refs){session.watch(ref);try{ingest(await request('status',{requestIds:[ref.requestId]}));const report=live.get(ref.requestId);if(report?.recovery?.available===false)notify(report.recovery.message||generationErrorText(report.recovery.reason));else existing.push(ref.requestId);}catch(error){if(error.status===404&&error.code==='record_not_found'){notify(recordMissing(ref));}else throw error;}}
-    if(existing.length){
-     const video=existing.some(id=>live.get(id)?.recovery?.comfyVideo===true);
-     ingest(await request('recover',{requestIds:existing,...(video?{comfyVideo:true}:{})}));
-    }
-    return;}
+   if(recover){await checkOriginals(fieldId,recordId,captured);return;}
    if(unsubmittedOnly)await poll(true);
    await prepareGeneration(fieldId,recordId);
    if(!alive||captured!==epoch||!canGenerate())return;

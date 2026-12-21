@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "a50dbff8ba9a7b871c77926b2d62322e7d51b7540e924f182ff75a2dfb6baed8",
+  "sourceFingerprint": "591723a92fa3e44aa99aab659a229f13f628b7fdda02de478d962b255d045f59",
   "files": [
     {
       "path": "AGENTS.md",
@@ -520,7 +520,7 @@
     },
     {
       "path": "features/generation/README.md",
-      "sha256": "85cfd45c4bed80f1c7a8ccd419aacb6fbb9447bfb903fb8bdb5ca785ceb2fd02"
+      "sha256": "54a0792dfda4990fc635608acc949dc75bfd1feb35946059374b33a2b04c9762"
     },
     {
       "path": "features/generation/control_labels.js",
@@ -572,7 +572,7 @@
     },
     {
       "path": "features/generation/table_generation_tasks.mjs",
-      "sha256": "8f27fda37827e489a75a22a6393671c0c7d6bd4ec5bd61dfd9d77bd8684deb1d"
+      "sha256": "77f23bf24f45bfce8dafd3e0944140fac3e3bf64fe9e956e27e57247dafbdacc"
     },
     {
       "path": "features/generation/task_snapshots.mjs",
@@ -1240,7 +1240,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "467956c078cdd8334b4699d8b604c70755a6a62e2feaa50a16fa3b6211d7ce74"
+      "sha256": "d7fa06e7e6fe1caf4dfe1ad43493e4d76a1cb1cb959ded905d611d694d49b0fe"
     },
     {
       "path": "integrations/comfyui/media_exports.js",
