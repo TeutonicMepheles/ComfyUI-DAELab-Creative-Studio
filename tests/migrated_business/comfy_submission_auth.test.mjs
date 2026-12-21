@@ -102,3 +102,30 @@ test('cloud video without current credentials is rejected before submission', as
  const result = await comfySubmissionOptions(host, request);
  assert.equal(result.headers.get('X-DAELAB-Comfy-Key'), 'synthetic-key');
 });
+
+test('only an explicit original-video check obtains fresh Partner auth with the same IDs',async t=>{
+ const {host,auth,workspace,keys}=fixture();
+ const request={method:'POST',headers:{'X-DAELAB-Comfy-Key':'stale'},body:JSON.stringify({requestIds:['original'],comfyVideo:true})};
+ const calls=[];
+ const previous=globalThis.__comfyDesktop2;
+ t.after(()=>{globalThis.__comfyDesktop2=previous;});
+ const bridge={getPartnerNodeToken:async id=>{calls.push(id);return 'fresh-'+calls.length;}};
+ globalThis.__comfyDesktop2={Auth:bridge};
+ assert.equal(await comfySubmissionOptions(host,request),request);
+ const ordinary={body:JSON.stringify({requestIds:['original']})};
+ assert.equal(await comfySubmissionOptions(host,ordinary,true),ordinary);
+ assert.equal(calls.length,0);
+ for(let i=1;i<=2;i++){
+  const result=await comfySubmissionOptions(host,request,true);
+  assert.equal(result.body,request.body);
+  assert.equal(result.headers.get('X-DAELAB-Comfy-Token'),'fresh-'+i);
+  assert.equal(result.headers.has('X-DAELAB-Comfy-Key'),false);
+ }
+ bridge.getPartnerNodeToken=async()=>{workspace.workspaceTransitionGeneration++;return 'previous-team';};
+ await assert.rejects(comfySubmissionOptions(host,request,true),/账户或工作区已切换/);
+ auth.getWorkspaceAuthToken=async()=>undefined;
+ keys.getApiKey=()=>null;
+ const loggedOut=await comfySubmissionOptions(host,request,true);
+ assert.equal(loggedOut.headers.has('X-DAELAB-Comfy-Key'),false);
+ assert.equal(loggedOut.headers.has('X-DAELAB-Comfy-Token'),false);
+});

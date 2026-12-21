@@ -4,7 +4,7 @@ import {getModelCatalog} from '../models/model_catalog.mjs';
 
 export async function request(action,body,{signal}={}){
  // First local capability inspection hashes the explicitly bound model files.
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort('probe_timeout'),action==='submit'||action.startsWith('capabilities?')?120000:30000);
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort('probe_timeout'),action==='recover'&&body?.comfyVideo?360000:action==='submit'||action.startsWith('capabilities?')?120000:30000);
  const cancel=()=>controller.abort(signal.reason||'probe_aborted');
  if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
  try{

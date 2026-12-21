@@ -8,6 +8,8 @@ Providers observe results, jobs stores facts, and ComfyUI executes. GPU capacity
 
 Cloud capacity limits live dispatch workers. With the [shared native queue](../integrations/comfyui/README.md#shared-cloud-queue), a Studio media worker and its native prompt share a permit until both finish. Restart does not restore cloud permits from the ledger. The original request and its uncertain outcome remain available for recovery.
 
+[Video recovery](../../docs/INSTALLATION.md#取消和取回原视频) uses the original execution under its worker lock. A rejected login leaves the lookup budget unchanged. A running response resumes observation without a new submission. A request-specific OS lock protects lookup, polling and retrieval across hosts sharing the ledger. The worker claims a completed lookup before downloading. The catalog checks the download hash before registration.
+
 Resolve incoming native/view paths through AssetCatalog before matching stored references. Windows case and separator aliases must keep the same rooted identity; never replace this with string lowercasing or a bypass of receipt ownership.
 
 A live dispatch owns its observer. Reopening reads its current ledger state. Recovery of a confirmed original execution can resume polling that provider task ID. It never submits a replacement.

@@ -1,4 +1,6 @@
 """Per-host execution leases for ownership-safe restart reconciliation."""
+from contextlib import ExitStack
+import hashlib
 import os
 import uuid
 from pathlib import Path
@@ -46,6 +48,12 @@ class HostExecutionLock:
             self.stream = None
 
 
+def recovery_lock(jobs, request_id):
+    """Use one OS lease per ledger request, never a user-controlled path."""
+    key = hashlib.sha256(request_id.encode('utf-8')).hexdigest()
+    return HostExecutionLock(jobs.database.path.parent / 'studio.hosts' / f'recovery-{key}.lock')
+
+
 def create_host_session(lock_directory):
     """Create this process's durable ownership identity and hold its OS lease."""
     session_id = uuid.uuid4().hex
@@ -75,8 +83,20 @@ def reconcile_owned_restart(jobs, lock_directory, *, current_session):
             live.append(session_id)
             continue
         try:
-            jobs.reconcile_restart(request_ids=request_ids)
-            reconciled.extend(request_ids)
+            # Recovery keeps the original attempt owner. A different live host
+            # can still be tracking that order after this owner's process exited.
+            with ExitStack() as held:
+                inactive = []
+                for request_id in request_ids:
+                    recovery = recovery_lock(jobs, request_id)
+                    if recovery.path.exists():
+                        if not recovery.acquire():
+                            continue
+                        held.callback(recovery.release)
+                    inactive.append(request_id)
+                if inactive:
+                    jobs.reconcile_restart(request_ids=inactive)
+                    reconciled.extend(inactive)
         finally:
             lease.release()
     return {

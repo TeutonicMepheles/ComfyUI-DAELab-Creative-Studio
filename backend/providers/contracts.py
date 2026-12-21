@@ -10,6 +10,10 @@ class ProviderUnavailable(ContractError):
     action = 'configure_exact_local_capability'
 
 
+class RecoveryLoginRequired(ProviderUnavailable):
+    """A fresh login is required before an original-task query can be counted."""
+
+
 class SubmissionRejected(ContractError):
     code = 'submission_rejected'
     action = 'repair_input_then_explicit_new_request'

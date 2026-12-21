@@ -8,9 +8,11 @@ The host retains its native queue and lifecycle. To load Creative Canvas alongsi
 
 ### Shared cloud queue
 
-See [installation and diagnostics](../../../docs/INSTALLATION.md#云端任务并发) for supported layouts, defaults and the opt-out. Each package ships the same `cloud_concurrency.py` and `paired_install.py`. Registration joins the host instance in either load order. `bootstrap.py` validates ownership before registering contested nodes.
+See [installation and diagnostics](../../../docs/INSTALLATION.md#云端任务并发) for supported layouts, defaults and the opt-out. Each package ships the same `cloud_concurrency.py`, `partner_receipts.py` and `paired_install.py`. Registration joins the host instance in either load order. `bootstrap.py` validates ownership before registering contested nodes.
 
 `CloudQueue` selects runnable prompts under the native queue mutex. Authenticated Studio dispatch and native execution share the same reservation. CNL supplies its application classifier and uses the same budget for direct text work. Failure on one branch holds that prompt's reservations until sibling calls finish. Local and unrecognized graphs retain one ordinary lane.
+
+`partner_receipts.py` observes owned media prompts at the native Partner request boundary. `original_video.py` queries a verified receipt only during [explicit recovery](../../../docs/INSTALLATION.md#取消和取回原视频). `legacy_video_receipt.py` matches a single pre-upgrade request/response pair under the configured temporary root.
 
 `GET /daelab/studio/capabilities` returns `cloudConcurrency` or null if disabled. The shared diagnostic reports occupied slots in `active`, waiting direct dispatches in `queued` and pending native cloud prompts in `nativePending`. One prompt can use multiple slots.
 

@@ -129,8 +129,10 @@ class AssetCatalog:
             provenance_id = _stable("provenance", digest({"asset": record["asset_id"], "reference": record.get("reference_id"), "detail": json.loads(record["provenance_json"])}))
             connection.execute("INSERT OR IGNORE INTO asset_provenance(provenance_id,asset_id,reference_id,detail_json,created_at) VALUES(?,?,?,?,?)", (provenance_id, record["asset_id"], record.get("reference_id"), record["provenance_json"], _now()))
 
-    def register_file(self, root_key, relative_path, *, kind, provenance=None):
+    def register_file(self, root_key, relative_path, *, kind, provenance=None, expected_sha256=None):
         record = self._file_record(root_key, relative_path, kind, provenance or {})
+        if expected_sha256 is not None and record["content_sha256"] != expected_sha256:
+            raise InvalidInput("Registered media differs from the verified download.")
         with self.database.transaction() as connection:
             self._insert(connection, record)
         return self.get(record["asset_id"])

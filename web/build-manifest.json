@@ -1,6 +1,6 @@
 {
   "version": "0.1.0-dev.0",
-  "sourceFingerprint": "a8fbb7205e6d4b5e7a574eb58aed5bac7dcc8a7d8fa5f4a3817067b598bb2fed",
+  "sourceFingerprint": "02a803246d5c51b244c79a61fd88ce69a42e80eba47207d982ef38e7341499ed",
   "files": [
     {
       "path": "AGENTS.md",
@@ -520,7 +520,7 @@
     },
     {
       "path": "features/generation/README.md",
-      "sha256": "dc13285b238e26fbf886234e059d0182f84f6eb55c40ef6ef29dc43fffb1ed28"
+      "sha256": "54a0792dfda4990fc635608acc949dc75bfd1feb35946059374b33a2b04c9762"
     },
     {
       "path": "features/generation/control_labels.js",
@@ -556,7 +556,7 @@
     },
     {
       "path": "features/generation/table_generation_api.mjs",
-      "sha256": "96a196bb6839811e30fe06b8754552fa29e90ecc504b4575ae7d41b73a54e321"
+      "sha256": "132d1c5b7e13711e1100d46d6cf4e39d4a39da107e780145e4fe321ff6f12874"
     },
     {
       "path": "features/generation/table_generation_history.mjs",
@@ -572,7 +572,7 @@
     },
     {
       "path": "features/generation/table_generation_tasks.mjs",
-      "sha256": "be90dbb79aa19e61f480341a36154e97d9115ea20eb47600c6a7e3f741df7bd0"
+      "sha256": "35bcf715b04d6372d262aa6376e5b208cd44a9fdfe8e7d1435997cf0f2dae19b"
     },
     {
       "path": "features/generation/task_snapshots.mjs",
@@ -1048,7 +1048,7 @@
     },
     {
       "path": "integrations/comfyui/business/README.md",
-      "sha256": "011180196f44409e09b5eb1ca9f12c58f3df9e4877a879f2f8572ec19a406a23"
+      "sha256": "1c6b9463ba473abedc43a2c2fa40b63adb2647ccadb7fb801bc13730f3eec2e1"
     },
     {
       "path": "integrations/comfyui/business/app_mode_bypass.js",
@@ -1060,7 +1060,7 @@
     },
     {
       "path": "integrations/comfyui/business/business_bootstrap.js",
-      "sha256": "6427943316c73fc5d6989aac8854c801f088998b7096cc5678f8f3f12da4b070"
+      "sha256": "58059d25174b45ef72c0cf14b71eea30f35b4a54946b4efe92053d23404c381f"
     },
     {
       "path": "integrations/comfyui/business/business_document_host.js",
@@ -1080,7 +1080,7 @@
     },
     {
       "path": "integrations/comfyui/business/comfy_submission_auth.js",
-      "sha256": "cb751eddde0ae9981b921b51840cf493dc348837a55f09ebcec218f9c064a58d"
+      "sha256": "e6a9857468609b4c47191eaae98aa6e07eae169c708cc030dfb407539f6b0571"
     },
     {
       "path": "integrations/comfyui/business/creative_canvas_adapter.js",
@@ -1240,7 +1240,7 @@
     },
     {
       "path": "integrations/comfyui/index.js",
-      "sha256": "a172ea609c3319e1eb7c78f4468e376de4cd5a7e709cc23e928c8366ff119b58"
+      "sha256": "bd37c40718eabc5a31a10f919c8225292122fdf55969c35e453cc6ea306cb1ce"
     },
     {
       "path": "integrations/comfyui/media_exports.js",
