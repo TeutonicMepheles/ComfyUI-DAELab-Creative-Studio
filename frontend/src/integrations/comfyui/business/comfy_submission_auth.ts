@@ -57,14 +57,14 @@ export async function comfyAccountAuth(host: HostStore, required = false, prefer
   return { headers, assertCurrent, token, key };
 }
 
-export async function comfySubmissionOptions(host: HostStore, options: RequestInit): Promise<RequestInit> {
+export async function comfySubmissionOptions(host: HostStore, options: RequestInit, recover = false): Promise<RequestInit> {
   const body = typeof options.body === 'string' ? JSON.parse(options.body) : null;
   const jobs = body?.jobs as Array<{ input?: { config?: { provider?: string; kind?: string } } }> | undefined;
   const comfyJobs = jobs?.filter(job => job.input?.config?.provider === 'comfy');
-  if (!comfyJobs?.length) return options;
-  const usePartnerToken = comfyJobs.every(job => job.input?.config?.kind === 'video');
+  if (recover ? body?.comfyVideo !== true : !comfyJobs?.length) return options;
+  const usePartnerToken = recover || !!comfyJobs?.every(job => job.input?.config?.kind === 'video');
   const { token, key } = await comfyAccountAuth(host, false, usePartnerToken);
-  if (!token && !key && comfyJobs.some(job => job.input?.config?.kind === 'video')) {
+  if (!token && !key && !recover && comfyJobs?.some(job => job.input?.config?.kind === 'video')) {
     throw new Error('请登录 ComfyUI 后重试视频生成，或配置 API Key 后重试');
   }
   const headers = new Headers(options.headers);

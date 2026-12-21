@@ -112,14 +112,36 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
   onReports([{...ref,phase:'needs_recovery',error:message}]);
   return message;
  }
+ // Only the user's explicit check of this video can authorize a fresh edit
+ // after reload. Background discovery and polling never acquire a ticket.
+ async function authorizeVideoCheck(ref,captured){
+  const {recordId,fieldId}=ref.source,table=getTable(),stable=identity();
+  const row=table.records.find(item=>item.id===recordId),report=live.get(ref.requestId);
+  if(!stable||!owns(ref,stable)||!row||row.values[fieldId]?.length||reference(row,fieldId)?.requestId!==ref.requestId||
+     report?.recovery?.comfyVideo!==true||report.phase!=='needs_recovery'||report.source.inputDigest!==ref.inputDigest)return;
+  const guard=editor.beginAsync({recordId,fieldId},crypto.randomUUID());
+  let granted=false;
+  try{
+   let digest;
+   try{digest=await generationInputDigest(buildInput(table,fieldId,recordId));}catch{return;}
+   if(!alive||captured!==epoch||digest!==ref.inputDigest||guard.documentId!==ref.source.nodeId||!editor.canAsync(guard))return;
+   session.watch(ref,guard);granted=true;
+  }finally{if(!granted)editor.releaseAsync(guard);}
+ }
  async function generate(fieldId,recordId=null,recover=false,unsubmittedOnly=false,allCurrentRows=false){
   if(!alive||submitting||!canGenerate())return;const captured=epoch;submitting=true;decorate();
   const guards=[];let prepared=[];
   try{
    if(!editor.nativeDocument||!identity())throw new Error('原生编辑会话尚未就绪，未提交');
    if(recover){const refs=getTable().records.filter(row=>!recordId||row.id===recordId).map(row=>reference(row,fieldId)).filter(Boolean);if(!refs.length)throw new Error('旧回执只读；没有新任务账本引用');const existing=[];
+    if(recordId&&refs.length===1)await authorizeVideoCheck(refs[0],captured);
+    if(!alive||captured!==epoch)return;
     for(const ref of refs){session.watch(ref);try{ingest(await request('status',{requestIds:[ref.requestId]}));const report=live.get(ref.requestId);if(report?.recovery?.available===false)notify(report.recovery.message||generationErrorText(report.recovery.reason));else existing.push(ref.requestId);}catch(error){if(error.status===404&&error.code==='record_not_found'){notify(recordMissing(ref));}else throw error;}}
-    if(existing.length)ingest(await request('recover',{requestIds:existing}));return;}
+    if(existing.length){
+     const video=existing.some(id=>live.get(id)?.recovery?.comfyVideo===true);
+     ingest(await request('recover',{requestIds:existing,...(video?{comfyVideo:true}:{})}));
+    }
+    return;}
    if(unsubmittedOnly)await poll(true);
    await prepareGeneration(fieldId,recordId);
    if(!alive||captured!==epoch||!canGenerate())return;

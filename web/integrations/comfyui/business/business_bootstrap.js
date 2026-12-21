@@ -16,8 +16,9 @@ app.registerExtension({
         installBusinessDocuments(app,history);
         const fetchApi=async(url,options)=>{
             if(!app.api?.fetchApi)throw new BusinessCapabilityUnavailable('host-http');
-            if(url==='/daelab/studio/generation/submit'){
-                options=await comfySubmissionOptions(app.extensionManager,options);
+            const recover=url==='/daelab/studio/generation/recover';
+            if(recover||url==='/daelab/studio/generation/submit'){
+                options=await comfySubmissionOptions(app.extensionManager,options,recover);
             }
             return app.api.fetchApi(url,options);
         };
