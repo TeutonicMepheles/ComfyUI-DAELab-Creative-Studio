@@ -534,6 +534,8 @@ class GenerationService:
                     # which also performs the existing traversal/containment checks.
                     _file, relative = self.assets.resolve_reference('output', file['path'])
                     asset = self.assets.register_file('output', relative, kind=file['kind'], provenance={'request_id': job['request_id'], 'provider_task_id': observation.task_id})
+                    if 'sha256' in file and file['sha256'] != asset['content_sha256']:
+                        raise InvalidInput('Registered media differs from the verified download.')
                     refs.append(next(r['reference_id'] for r in asset['references'] if r['root_key'] == 'output' and r['relative_path'] == relative))
                 receipt = self.assets.result_receipt(refs)
             current = self.jobs.get(job['request_id'])
@@ -646,9 +648,53 @@ class GenerationService:
                     'original_query_unavailable': '当前无法查询原任务，请查看原任务记录及已有结果。未重新提交生成。'}
         return {'available': not reason, 'reason': reason, 'message': messages.get(reason, ''), 'attempts': job['recovery_count'], 'limit': 3}
 
+    def _claim_original_video(self, original):
+        # A cancel intent may have advanced the revision while the status GET
+        # was in flight. Only the same unclaimed attempt may publish this video.
+        keys = ('fingerprint', 'provider', 'provider_task_id', 'state', 'attempt', 'recovery_count')
+        for _ in range(4):
+            current = self.jobs.get(original['request_id'])
+            if any(current[key] != original[key] for key in keys):
+                raise Conflict('Original video no longer belongs to this recovery attempt.')
+            try:
+                return self.jobs.claim_recovery(current['request_id'], expected_version=current['version'])
+            except Conflict:
+                continue
+        raise Conflict('Original video recovery is contended.')
+
+    async def _recover_video(self, job, provider, action):
+        claimed = None
+
+        async def claim():
+            nonlocal claimed
+            if claimed is None:
+                claimed = await complete_blocking(self._claim_original_video, job)
+
+        try:
+            if hasattr(provider, 'check_original'):
+                original = await provider.check_original(job['snapshot'], before_download=claim)
+            elif action == 'lookup_original_request':
+                original = await provider.lookup(job['request_id'], job['snapshot'])
+            else:
+                original = await provider.query(job['provider_task_id'], job['snapshot'])
+        except (RecoveryLoginRequired, Conflict):
+            raise
+        except Exception:
+            original = None
+        # A login rejection never consumes an attempt. For completed cloud
+        # results the provider calls claim before fetching any media bytes.
+        await claim()
+        if original is None:
+            raise ProviderUnavailable('暂时无法查询原视频，已保留原任务，未重新提交生成。')
+        return await self._apply_observation(claimed, original)
+
     async def _recover(self, request_id):
         async with self._lock(request_id):
             job = (await complete_blocking(self.jobs.get, request_id))
+            # Concurrent callers can both arrive before the first tracker starts.
+            worker = self._workers.get(request_id)
+            if worker is not None and worker is not asyncio.current_task() and not worker.done():
+                return job
             if job['state'] in TERMINAL_STATES or job['state'] == 'pending':
                 return job
             availability = self._recovery_availability(job)
@@ -662,19 +708,7 @@ class GenerationService:
                 return job
             if job['state'] in {'unknown', 'needs_recovery', 'fetching'}:
                 if job['provider'] in {SeedanceProvider.id, MinimaxProvider.id}:
-                    # A rejected login is not a lookup. Keep the original worker lock
-                    # throughout the GET and CAS before attaching any observation.
-                    try:
-                        original = (await provider.lookup(request_id, job['snapshot']) if action == 'lookup_original_request'
-                                    else await provider.query(job['provider_task_id'], job['snapshot']))
-                    except RecoveryLoginRequired:
-                        raise
-                    except Exception:
-                        original = None
-                    job = await complete_blocking(self.jobs.claim_recovery, request_id, expected_version=job['version'])
-                    if original is None:
-                        raise ProviderUnavailable('暂时无法查询原视频，已保留原任务，未重新提交生成。')
-                    return await self._apply_observation(job, original)
+                    return await self._recover_video(job, provider, action)
                 job = (await complete_blocking(self.jobs.claim_recovery, request_id, expected_version=job['version']))
             if action == 'lookup_original_request':
                 try:
@@ -877,7 +911,7 @@ class GenerationService:
                   'updatedAt': int(datetime.fromisoformat(job['updated_at']).timestamp() * 1000), 'inputFingerprint': job['fingerprint'], 'source': job['source'],
                   'controls': self._controls(job)}
         result['recovery'] = self._recovery_availability(job)
-        if result['recovery']['available'] and job['provider'] in {SeedanceProvider.id, MinimaxProvider.id}:
+        if job['state'] not in TERMINAL_STATES and job['provider'] in {SeedanceProvider.id, MinimaxProvider.id}:
             result['recovery']['comfyVideo'] = True
         if control_intent == 'pause' and job['state'] == 'pending':
             result['phase'] = 'paused'

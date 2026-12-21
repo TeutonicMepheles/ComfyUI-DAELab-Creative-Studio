@@ -8,7 +8,7 @@ Providers observe results, jobs stores facts, and ComfyUI executes. GPU capacity
 
 Cloud capacity limits live dispatch workers. With the [shared native queue](../integrations/comfyui/README.md#shared-cloud-queue), a Studio media worker and its native prompt share a permit until both finish. Restart does not restore cloud permits from the ledger. The original request and its uncertain outcome remain available for recovery.
 
-[Video recovery](../../docs/INSTALLATION.md#取消和取回原视频) uses the original execution under its worker lock. A rejected login leaves the lookup budget unchanged. A running response resumes observation without a new submission.
+[Video recovery](../../docs/INSTALLATION.md#取消和取回原视频) uses the original execution under its worker lock. A rejected login leaves the lookup budget unchanged. A running response resumes observation without a new submission. The worker claims a completed lookup before downloading and compares the registered asset hash with the original download.
 
 Resolve incoming native/view paths through AssetCatalog before matching stored references. Windows case and separator aliases must keep the same rooted identity; never replace this with string lowercasing or a bypass of receipt ownership.
 

@@ -24,12 +24,12 @@ from backend.providers.contracts import ProviderUnavailable, RecoveryLoginRequir
 from test_seedance import NativeQueue, schema
 
 
-def mp4():
+def mp4(color=90):
     data = BytesIO()
     with av.open(data, 'w', format='mp4') as output:
         stream = output.add_stream('mpeg4', rate=2)
         stream.width, stream.height, stream.pix_fmt = 64, 64, 'yuv420p'
-        for n in (0, 90, 180):
+        for n in (0, color, 180):
             frame = av.VideoFrame.from_ndarray(np.full((64, 64, 3), n, dtype=np.uint8), format='rgb24')
             for packet in stream.encode(frame):
                 output.mux(packet)
@@ -135,7 +135,8 @@ class VideoRecoveryTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(original, 'read_status', side_effect=[running, self.complete()]) as status, \
                 patch.object(original, 'download', self.download), \
                 patch.object(original, 'time', SimpleNamespace(monotonic=iter([0, 0, 10]).__next__)):
-            self.assertEqual((await self.recover())['state'], 'running')
+            results = await asyncio.gather(self.recover(), self.recover())
+            self.assertEqual([item['state'] for item in results], ['running', 'running'])
             await self.service.wait_idle()
             self.assertEqual(status.await_count, 2)
         self.assertEqual(self.service.public(self.request)['state'], 'succeeded')
@@ -173,6 +174,114 @@ class VideoRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 await self.recover()
             fetch.assert_not_awaited()
         self.assertFalse(self.service.public(self.request)['replacementAllowed'])
+
+    async def test_one_partner_order_has_only_one_attempt_owner(self):
+        await self.submitted(receipt=False)
+        other = 'other-request'
+        native = str(uuid.uuid5(uuid.NAMESPACE_URL, 'creative-studio:' + other))
+        snapshot = self.jobs.get(self.request)['snapshot']
+        snapshot['request_id'] = other
+        snapshot['prepared']['native_task_id'] = native
+        snapshot['input']['segments'][0]['text'] = 'another prompt'
+        self.jobs.create_or_get(other, provider=self.provider.id, execution_kind='remote', snapshot=snapshot)
+        self.jobs.begin_submission(other, expected_version=0)
+
+        async def register(request, task):
+            await asyncio.to_thread(self.jobs.record_partner_task, request, task, self.provider.id, 'original')
+
+        owners = [(self.request, self.native), (other, native)]
+        results = await asyncio.gather(*(register(*owner) for owner in owners), return_exceptions=True)
+        self.assertEqual(sum(isinstance(result, Conflict) for result in results), 1)
+        winner = results.index(None)
+        await register(*owners[winner])
+        self.assertIsNone(self.jobs.partner_task(*owners[1 - winner]))
+        self.assertEqual(self.jobs.partner_task(*owners[winner])['remote_id'], 'original')
+        # A pre-upgrade conflict also invalidates the read, even for the first writer.
+        with self.jobs.database.transaction() as db:
+            request, task = owners[1 - winner]
+            self.jobs._event(db, request, 'partner:1', 1, 'partner_receipt',
+                             dict(native_id=task, provider=self.provider.id, remote_id='original', cancelled=False))
+        for owner in owners:
+            with self.assertRaises(Conflict):
+                self.jobs.partner_task(*owner)
+
+    async def test_cancel_while_querying_preserves_owned_completion(self):
+        await self.submitted()
+        entered, proceed = asyncio.Event(), asyncio.Event()
+
+        async def status(*args):
+            entered.set()
+            await proceed.wait()
+            return self.complete()
+
+        async def fetch(*args):
+            self.assertEqual(self.jobs.get(self.request)['recovery_count'], 1)
+            return await self.download(*args)
+
+        with patch.object(original, 'read_status', status), patch.object(original, 'download', fetch):
+            task = asyncio.create_task(self.recover())
+            await asyncio.wait_for(entered.wait(), 5)
+            try:
+                await self.service.cancel(self.request)
+            finally:
+                proceed.set()
+            result = await task
+        self.assertEqual((result['state'], result['attempt'], result['recovery_count']), ('succeeded', 1, 1))
+        self.assertTrue(result['cancel_requested'])
+        self.assertEqual(len(list((self.root / 'output').rglob('*.mp4'))), 1)
+
+    async def test_racing_reconciliation_does_not_publish_without_a_claim(self):
+        await self.submitted()
+
+        async def status(*args):
+            current = self.jobs.get(self.request)
+            self.jobs.claim_recovery(self.request, expected_version=current['version'])
+            return self.complete()
+
+        with patch.object(original, 'read_status', status), patch.object(original, 'download') as fetch:
+            with self.assertRaises(Conflict):
+                await self.recover()
+            fetch.assert_not_awaited()
+        self.assertEqual(self.jobs.get(self.request)['recovery_count'], 1)
+
+    async def test_changed_file_between_download_and_registration_is_not_a_result(self):
+        await self.submitted()
+        register = self.core.assets.register_file
+
+        def swap(root, path, **kwargs):
+            (self.root / root / path).write_bytes(mp4(25))
+            return register(root, path, **kwargs)
+
+        with patch.object(original, 'read_status', return_value=self.complete()), \
+                patch.object(original, 'download', self.download), \
+                patch.object(self.core.assets, 'register_file', side_effect=swap):
+            result = await self.recover()
+        self.assertEqual((result['state'], result['error_code']), ('needs_recovery', 'result_unverified'))
+        self.assertNotIn('receipt', self.service.public(self.request))
+
+    async def test_missing_native_success_file_uses_original_receipt(self):
+        await self.submitted()
+        history = self.server.prompt_queue.history[self.native]
+        history.update(status={'completed': True, 'status_str': 'success'},
+                       outputs={'save': {'images': [{'filename': 'missing.mp4', 'type': 'output'}]}})
+        with patch.object(original, 'read_status', return_value=self.complete()) as status, \
+                patch.object(original, 'download', self.download):
+            result = await self.recover()
+        status.assert_awaited_once()
+        self.assertEqual((result['state'], result['recovery_count']), ('succeeded', 1))
+        self.assertEqual(self.server.number, 1)
+
+    async def test_verified_native_file_does_not_use_network(self):
+        await self.submitted()
+        history = self.server.prompt_queue.history[self.native]
+        (self.root / 'output').mkdir(exist_ok=True)
+        (self.root / 'output' / 'found.mp4').write_bytes(mp4())
+        history.update(status={'completed': True, 'status_str': 'success'},
+                       outputs={'save': {'images': [{'filename': 'found.mp4', 'type': 'output'}]}})
+        with patch.object(original, 'read_status') as status:
+            result = await self.recover(token=None)
+        status.assert_not_awaited()
+        self.assertEqual(result['state'], 'succeeded')
 
     async def test_cloud_cancel_and_native_interruption_are_not_equivalent(self):
         await self.submitted()
@@ -266,6 +375,19 @@ class VideoRecoveryTests(unittest.IsolatedAsyncioTestCase):
         conflict.write_text(answer.replace('original', 'other'), encoding='utf8')
         self.assertIsNone(legacy_task(logs.parent, self.provider.id, self.native))
         conflict.unlink()
+        op2 = op.replace('try1_1234abcd', 'try2_abcde123')
+        prior = logs / ('4_' + op2 + '.log')
+        prior_reply = logs / ('5_' + op2 + '.log')
+        prior.write_text(request.read_text().replace(op, op2).replace(self.native, 'other'))
+        prior_reply.write_text(answer.replace(op, op2))
+        for owner in (self.native, 'other'):
+            self.assertIsNone(legacy_task(logs.parent, self.provider.id, owner))
+        prior.write_text(request.read_text().replace(op, op2))
+        for code in (500, 403, 429):
+            prior_reply.write_text(answer.replace(op, op2).replace('Code: 200', f'Code: {code}'))
+            self.assertIsNone(legacy_task(logs.parent, self.provider.id, self.native))
+        prior_reply.write_text(answer.replace(op, op2).replace('Code: 200', 'Code: 401').replace('original', 'refused'))
+        self.assertEqual(legacy_task(logs.parent, self.provider.id, self.native), 'original')
         with patch.object(original, 'read_status', return_value=self.complete()), \
                 patch.object(original, 'download', self.download):
             self.assertEqual((await self.recover())['state'], 'succeeded')

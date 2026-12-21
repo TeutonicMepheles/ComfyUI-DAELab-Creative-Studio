@@ -179,6 +179,10 @@ class ComfyVideoProvider:
     async def query(self, task_id, snapshot):
         return await self.queue.query(task_id, owner=snapshot['request_id'], kind='video')
 
+    async def check_original(self, snapshot, *, before_download):
+        return await self.queue.query(snapshot['prepared']['native_task_id'], owner=snapshot['request_id'],
+                                      kind='video', before_download=before_download)
+
     async def lookup(self, request_id, snapshot):
         return await self.query(snapshot['prepared']['native_task_id'], snapshot)
 

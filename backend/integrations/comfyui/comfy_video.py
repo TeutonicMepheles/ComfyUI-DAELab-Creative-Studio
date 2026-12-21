@@ -81,14 +81,16 @@ class ComfyVideoQueue(ComfyNativeQueue):
             valid[2], dict(_submission_auth.get())))
         return task_id
 
-    async def query(self, task_id, *, owner, kind):
+    async def query(self, task_id, *, owner, kind, before_download=None):
         observation = await super().query(task_id, owner=owner, kind=kind)
         session = _recovery.get()
-        if (session is not None and self.originals is not None and kind == 'video'
-                and observation.state in {'failed', 'cancelled', 'unknown'}):
-            recovered = await self.originals.query(session, owner, task_id)
-            if recovered is not None:
-                return recovered
+        if session is not None and self.originals is not None and kind == 'video':
+            missing = (observation.state == 'succeeded'
+                       and not await complete_blocking(self.originals.usable_native_video, observation))
+            if missing or observation.state in {'failed', 'cancelled', 'unknown'}:
+                recovered = await self.originals.query(session, owner, task_id, before_download=before_download)
+                if recovered is not None:
+                    return recovered
         if (kind == 'image' and self.originals is not None
                 and observation.state in {'cancelled', 'failed', 'unknown'}):
             receipt = await complete_blocking(self.originals.jobs.partner_task, owner, task_id)

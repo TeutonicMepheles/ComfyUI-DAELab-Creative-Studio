@@ -102,6 +102,19 @@ class JobLedger:
                 or job['provider_task_id'] not in (None, native_id)):
             raise Conflict("Partner receipt does not belong to the current native execution.")
 
+    @staticmethod
+    def _check_partner_owner(connection, job, remote_id):
+        # BEGIN IMMEDIATE serializes competing registrations across connections.
+        # Guard reads too, in case older data already contains conflicting owners.
+        other = connection.execute("""
+            SELECT 1 FROM job_events WHERE event_type='partner_receipt'
+              AND json_extract(detail_json,'$.provider')=?
+              AND json_extract(detail_json,'$.remote_id')=?
+              AND (request_id<>? OR event_id<>?) LIMIT 1
+            """, (job['provider'], remote_id, job['request_id'], f"partner:{job['attempt']}")).fetchone()
+        if other:
+            raise Conflict("Partner order is associated with another execution.")
+
     def record_partner_task(self, request_id, native_id, provider, remote_id, *, cancelled=False):
         """Attach a remote receipt to this attempt without replacing its native task ID."""
         if not isinstance(remote_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', remote_id):
@@ -111,6 +124,7 @@ class JobLedger:
             self._partner_identity(job, native_id)
             if job['provider'] != provider or job['state'] in TERMINAL_STATES:
                 raise Conflict("Partner receipt does not belong to the current native execution.")
+            self._check_partner_owner(connection, job, remote_id)
             # The provider can respond before the dispatch worker persists its own ACK.
             # Append a fact, do not race that worker with a second state transition.
             self._event(connection, request_id, f"partner:{job['attempt']}", job['version'], 'partner_receipt',
@@ -128,6 +142,7 @@ class JobLedger:
             receipt = json.loads(row['detail_json'])
             if receipt['native_id'] != native_id or receipt['provider'] != job['provider']:
                 raise Conflict("Partner receipt and native task have different owners.")
+            self._check_partner_owner(connection, job, receipt['remote_id'])
             return receipt
 
     def begin_submission(self, request_id, *, expected_version, owner_session=None):

@@ -9,6 +9,7 @@ import re
 import tempfile
 import time
 
+from ...contracts.errors import InvalidInput
 from ...generation.admission import complete_blocking
 from ...media.validation import decode_media
 from ...providers.contracts import Observation, ProviderUnavailable, RecoveryLoginRequired
@@ -117,7 +118,8 @@ async def recover_file(assets, native_id, url):
     try:
         with os.fdopen(fd, 'wb') as stream:
             digest = await download(url, stream, assets.max_file_bytes)
-        return await complete_blocking(publish, assets, path, f'{prefix}-{digest[:24]}.mp4', digest)
+        relative = await complete_blocking(publish, assets, path, f'{prefix}-{digest[:24]}.mp4', digest)
+        return {'root': 'output', 'path': relative, 'kind': 'video', 'sha256': digest}
     finally:
         path.unlink(missing_ok=True)
 
@@ -138,7 +140,20 @@ class OriginalVideo:
                 receipt = self.jobs.partner_task(owner, native_id)
         return receipt
 
-    async def query(self, session, owner, native_id):
+    def usable_native_video(self, observation):
+        try:
+            for item in observation.files:
+                if item['root'] != 'output' or item['kind'] != 'video':
+                    return False
+                path, _ = self.assets.resolve_reference('output', item['path'])
+                if path.stat().st_size > self.assets.max_file_bytes:
+                    return False
+                decode_media(path, 'video')
+            return bool(observation.files)
+        except (OSError, InvalidInput):
+            return False
+
+    async def query(self, session, owner, native_id, *, before_download=None):
         if not session.auth:
             raise RecoveryLoginRequired(_LOGIN)
         receipt = await complete_blocking(self._receipt, owner, native_id)
@@ -168,5 +183,7 @@ class OriginalVideo:
                 return Observation('unknown', native_id, error_code='remote_video_outcome_unknown')
             key = 'url' if provider == 'comfy-minimax' else 'video_url'
             url = (task.get('content') or {}).get(key)
-            path = await recover_file(self.assets, native_id, url)
-            return Observation('succeeded', native_id, files=({'root': 'output', 'path': path, 'kind': 'video'},))
+            if before_download is not None:
+                await before_download()
+            file = await recover_file(self.assets, native_id, url)
+            return Observation('succeeded', native_id, files=(file,))

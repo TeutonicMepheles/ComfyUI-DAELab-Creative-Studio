@@ -10,7 +10,7 @@ Temporary SQLite and real synthetic media validation exercise product boundaries
 
 `test_cloud_queue.py` covers weighted admission, native ownership, per-prompt interruption and delayed sibling completion. `test_resource_admission.py` covers shared permits, batch dispatch, cancellation and idempotency.
 
-`test_partner_receipts.py` exercises interruption during dispatch and provider cancellation outcomes. `test_original_video.py` covers ownership, expired login, repeat recovery, legacy receipts and decoded media. Both use offline fixtures.
+`test_partner_receipts.py` exercises interruption during dispatch and provider cancellation outcomes. `test_original_video.py` covers competing owners, cancellation during lookup, expired login, legacy receipts, missing files and video integrity. Both use offline fixtures.
 
 Focused checks, from the repository root:
 

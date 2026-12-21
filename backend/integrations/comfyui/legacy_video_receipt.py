@@ -20,11 +20,15 @@ def _match(file, endpoint, field):
     if lines[5] == 'Headers:':
         headers, _ = json.JSONDecoder().raw_decode('\n'.join(lines[6:]))
         return op, 'request', headers.get('Comfy-Job-Id')
-    if (lines[5] == '' and lines[6].strip('- ') == 'RESPONSE'
-            and lines[7] in ('Status Code: 200', 'Status Code: 201')):
-        body = json.loads('\n'.join(lines[lines.index('Content:', 8) + 1:]))
-        return op, 'response', body.get(field)
-    return None
+    if lines[5] != '' or lines[6].strip('- ') != 'RESPONSE':
+        return None
+    # Native token refresh issues a new operation only after a definite 401.
+    if lines[7] == 'Status Code: 401':
+        return op, 'unauthorized', True
+    if lines[7] not in ('Status Code: 200', 'Status Code: 201'):
+        return op, 'response', None
+    body = json.loads('\n'.join(lines[lines.index('Content:', 8) + 1:]))
+    return op, 'response', body.get(field)
 
 
 def legacy_task(temp_root, provider, native_id):
@@ -50,10 +54,18 @@ def legacy_task(temp_root, provider, native_id):
     for pair in pairs.values():
         if native_id not in pair.get('request', []):
             continue
-        if pair['request'] != [native_id] or len(pair.get('response', [])) != 1:
+        if pair == {'request': [native_id], 'unauthorized': [True]}:
+            continue
+        if pair['request'] != [native_id] or 'unauthorized' in pair or len(pair.get('response', [])) != 1:
             return None
         value = pair['response'][0]
         if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', value):
             return None
         matches.append(value)
-    return matches[0] if len(matches) == 1 else None
+    if len(matches) != 1:
+        return None
+    remote_id = matches[0]
+    if any(remote_id in pair.get('response', []) and pair.get('request') != [native_id]
+           for pair in pairs.values()):
+        return None
+    return remote_id
