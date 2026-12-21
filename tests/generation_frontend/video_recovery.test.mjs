@@ -160,3 +160,21 @@ test('a live sibling and a completed draw write together when both are ready',as
  assert.equal(f.steps,1);
  assert.deepEqual(f.values.map(item=>item.provenance.requestId).sort(),['original-0','original-1']);
 });
+
+for(const limit of [[1],[0],[0,1]])test('a draw at its recovery limit only blocks itself '+limit.join(','),async t=>{
+ const f=await restored(t,2);
+ for(const i of limit)Object.assign(f.jobs[i].recovery,{available:false,reason:'recovery_limit_reached',attempts:3,limit:3});
+ await f.tick();
+ const remaining=f.jobs.filter((_,i)=>!limit.includes(i)).map(job=>job.requestId);
+ assert.equal(f.state.recovery.available,remaining.length>0);
+ if(remaining.length){
+  assert.equal(f.state.requestId,remaining[0]);
+  await f.check();
+  assert.deepEqual(f.calls.filter(c=>c.action==='recover').flatMap(c=>c.body.requestIds),remaining);
+  assert.equal(f.values.length,1);
+ }
+ assert.equal(f.state.phase,'needs_recovery');
+ assert.equal(f.state.recovery.available,false);
+ await f.generate();
+ assert.ok(!f.calls.some(c=>c.action==='submit'));
+});

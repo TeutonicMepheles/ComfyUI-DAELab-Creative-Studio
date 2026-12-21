@@ -54,7 +54,9 @@ export function attachGenerationTasks({editor,getTable,getArchivedRows=()=>[],no
  };
  const reference=(row,fieldId)=>{
   const refs=currentReferences(row,fieldId),pending=refs.filter(openVideo);
-  return pending.filter(ref=>live.get(ref.requestId)?.phase==='needs_recovery').at(-1)||pending.at(-1)||refs.at(-1);
+  const unresolved=pending.filter(ref=>live.get(ref.requestId)?.phase==='needs_recovery');
+  return unresolved.filter(ref=>live.get(ref.requestId)?.recovery?.available!==false).at(-1)||
+   unresolved.at(-1)||pending.at(-1)||refs.at(-1);
  };
  const allReferences=()=>{const table=getTable(),stable=identity(),owned=new Set(table.fields.filter(field=>isGeneration(field)&&!Object.hasOwn(table.meta?.liveSource?.fields||{},field.id)).map(field=>field.id));const rows=new Set(table.records.map(row=>row.id));const refs=[...table.records.flatMap(row=>Object.values(row.meta?.studioGenerationRefs||{}).flat()),...discovered.values()];return [...new Map(refs.filter(ref=>owned.has(ref?.source?.fieldId)&&rows.has(ref.source.recordId)&&owns(ref,stable)).map(ref=>[ref.requestId,ref])).values()];};
  const identity=()=>editor.taskIdentity;
