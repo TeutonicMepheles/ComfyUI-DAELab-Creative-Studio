@@ -6,9 +6,8 @@ arbitration file ``user/daelab/coexistence.json`` (when present) pins every
 contested item to exactly one owner package by package ID (``studio``/``cnl``);
 both packages read the same file, so ownership never depends on load order.
 
-Without the arbitration file, startup behaviour is byte-identical to the
-previous fail-closed duplicate-install protection: any legacy package directory
-still aborts registration before any node or route is published.
+The two matching standalone packages also carry a shared ownership profile.
+Unknown, duplicate and legacy layouts retain the explicit ownership checks.
 """
 from __future__ import annotations
 

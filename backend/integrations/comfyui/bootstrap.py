@@ -7,7 +7,7 @@ LEGACY_PACKAGES = frozenset({
 })
 
 
-def detect_conflicts(package_root: Path, custom_node_roots: list[Path]) -> list[Path]:
+def detect_conflicts(package_root: Path, custom_node_roots: list[Path], *, enabled=None) -> list[Path]:
     current = package_root.resolve()
     conflicts = []
     for root in custom_node_roots:
@@ -19,7 +19,7 @@ def detect_conflicts(package_root: Path, custom_node_roots: list[Path]) -> list[
             if child.name.endswith('.disabled'):
                 continue
             if child.name in LEGACY_PACKAGES and (child / "__init__.py").is_file():
-                conflicts.append(child.resolve())
+                conflicts.append(child)
             elif (child / "pyproject.toml").is_file():
                 import tomllib
                 try:
@@ -30,13 +30,13 @@ def detect_conflicts(package_root: Path, custom_node_roots: list[Path]) -> list[
                     "comfyui-daelab-creative-studio", "comfyui-daelab-creative-canvas",
                     "comfyui-daelab-custom-nodes-library",
                 }:
-                    conflicts.append(child.resolve())
+                    conflicts.append(child)
             entry = child / "__init__.py"
             if entry.is_file():
                 text = entry.read_text("utf-8", errors="replace")
                 if "from .nodes.daelab_comfytv_storyboard import" in text and "LIBTV_NODES" in text:
-                    conflicts.append(child.resolve())
-    return sorted(set(conflicts))
+                    conflicts.append(child)
+    return sorted({path.resolve() for path in set(conflicts) if enabled is None or enabled(path)})
 
 
 def register_coexistence_self_check(server, arbitration):
@@ -88,15 +88,21 @@ def register_coexistence_self_check(server, arbitration):
 
 def assemble(entry_file: str):
     import folder_paths
+    from .paired_install import CNL, active_packages, enabled, paired_profile
     from .coexistence import (
         load_arbitration, validate_arbitration, filter_readonly_mappings,
         authorized_legacy_packages,
     )
     root = Path(entry_file).resolve().parent
     user_directory = Path(folder_paths.get_user_directory())
-    arbitration = load_arbitration(user_directory)
-    conflicts = detect_conflicts(root, [Path(p) for p in folder_paths.get_folder_paths("custom_nodes")])
+    roots = [Path(p) for p in folder_paths.get_folder_paths("custom_nodes")]
+    conflicts = detect_conflicts(root, roots, enabled=enabled)
+    # When the other package is removed, its old ownership file must not
+    # suppress Studio's standalone compatibility nodes or require a missing owner.
+    arbitration = load_arbitration(user_directory) if conflicts else None
     if conflicts:
+        if arbitration is None and len(conflicts) == 1 and conflicts[0].name == CNL:
+            arbitration = paired_profile(active_packages(roots), root)
         if arbitration is None:
             paths = "; ".join(map(str, conflicts))
             raise RuntimeError(f"Creative Studio refused duplicate ownership of DAELAB.MediaUpload, DAELAB.TextInput, DAELAB.MaterialGroup, DAELAB.VideoEdit and/or business node IDs. Disable conflicting packages first: {paths}")

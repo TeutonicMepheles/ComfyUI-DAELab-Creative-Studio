@@ -9,6 +9,7 @@ from PIL import Image, ImageOps
 from ...generation.media import read_frozen, stage_native_input, stage_prepared_image
 from ...providers.contracts import Observation, ProviderUnavailable
 from .generation_nodes.native_host import ComfyNativeQueue
+from .generation_nodes.cloud_queue import StudioMedia
 
 _submission_auth = ContextVar('creative_studio_comfy_auth', default=None)
 
@@ -67,7 +68,7 @@ class ComfyVideoQueue(ComfyNativeQueue):
         number = self.server.number
         self.server.number += 1
         self.server.prompt_queue.put((number, task_id, graph,
-            {'create_time': int(time.time() * 1000), 'creative_studio_request_id': owner},
+            StudioMedia(create_time=int(time.time() * 1000), creative_studio_request_id=owner),
             valid[2], dict(_submission_auth.get())))
         return task_id
 

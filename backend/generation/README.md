@@ -6,7 +6,7 @@ service.py owns task transitions; admission.py owns capacity/physical leases; op
 
 Providers observe results, jobs stores facts, and ComfyUI executes. GPU capacity is shared and fixed at one; unrelated external applications are outside it.
 
-Cloud capacity limits active dispatch workers. A worker releases its permit when it stops tracking a request, and restart does not restore cloud permits from the ledger. The original request and its uncertain outcome remain available for recovery.
+Cloud capacity limits live dispatch workers. With the [shared native queue](../integrations/comfyui/README.md#shared-cloud-queue), a Studio media worker and its native prompt share a permit until both finish. Restart does not restore cloud permits from the ledger. The original request and its uncertain outcome remain available for recovery.
 
 Resolve incoming native/view paths through AssetCatalog before matching stored references. Windows case and separator aliases must keep the same rooted identity; never replace this with string lowercasing or a bypass of receipt ownership.
 

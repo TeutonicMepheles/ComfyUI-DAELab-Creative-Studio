@@ -72,6 +72,10 @@ class ResourceAdmission:
         self._mutex = threading.RLock()
         self._queues = {key: deque() for key in self.limits}
         self._active = {key: {} for key in self.limits}
+        # A Studio media request can have both an HTTP observer and a native
+        # execution. Count their union until the last side finishes.
+        self._native_cloud = set()
+        self._cloud_wakeup = None
         self._loaded = jobs is None
         # A terminal recovery may finish while the restart scan is in a worker.
         # Serialize its release with the scan commit, rather than resurrecting
@@ -119,9 +123,48 @@ class ResourceAdmission:
                 if not self._loaded:
                     await complete_blocking(self._restore)
 
+    def share_cloud_queue(self, limit, wakeup):
+        """Join the cooperative native worker during host registration."""
+        if type(limit) is not int or not 1 <= limit <= 64 or not callable(wakeup):
+            raise InvalidInput('Invalid shared cloud queue configuration.')
+        with self._mutex:
+            if self._usage('cloud') or self._queues['cloud'] or self.shared_cloud:
+                raise Conflict('Cloud resources are already in use.')
+            self.limits['cloud'] = limit
+            self._cloud_wakeup = wakeup
+
+    @property
+    def shared_cloud(self):
+        return self._cloud_wakeup is not None
+
+    def _usage(self, resource):
+        if resource == 'cloud':
+            return len(self._active[resource].keys() | self._native_cloud)
+        return len(self._active[resource])
+
+    def try_native_cloud(self, slots, *, worker=None):
+        """Nonblocking group reservation. The native queue owns pending work."""
+        with self._mutex:
+            if type(slots) is not int or not 1 <= slots <= self.limits['cloud']:
+                raise InvalidInput('Invalid native cloud capacity.')
+            if worker is not None and worker in self._native_cloud:
+                return None
+            # Only a trusted Studio dispatch can share an existing lease.
+            keys = {worker if worker is not None else object()}
+            keys.update(object() for _ in range(slots - 1))
+            if len(self._active['cloud'].keys() | self._native_cloud | keys) > self.limits['cloud']:
+                return None
+            self._native_cloud.update(keys)
+            return keys
+
+    def finish_native_cloud(self, keys):
+        with self._mutex:
+            self._native_cloud.difference_update(keys)
+            self._drain('cloud')
+
     def snapshot(self):
         with self._mutex:
-            return {'loaded': self._loaded, 'resources': {key: {'limit': self.limits[key], 'active': len(self._active[key]),
+            return {'loaded': self._loaded, 'resources': {key: {'limit': self.limits[key], 'active': self._usage(key),
                     'queued': len(self._queues[key]), 'retained': sum(p.retained for p in self._active[key].values())} for key in self.limits}}
 
     def _enqueue(self, resource, request_id, *, loop=None, resume_retained=False):
@@ -136,14 +179,16 @@ class ResourceAdmission:
                 waiter['permit'] = existing
                 waiter['signal'].set()
                 return waiter
-            if waiter['request_id'] in self._active[resource] or any(w['request_id'] == waiter['request_id'] for w in self._queues[resource]):
+            if (waiter['request_id'] in self._active[resource]
+                    or resource == 'cloud' and waiter['request_id'] in self._native_cloud
+                    or any(w['request_id'] == waiter['request_id'] for w in self._queues[resource])):
                 raise Conflict('This request already owns or is awaiting resource capacity; recover its original execution.')
             self._queues[resource].append(waiter)
             self._drain(resource)
         return waiter
 
     def _drain(self, resource):
-        while self._queues[resource] and len(self._active[resource]) < self.limits[resource]:
+        while self._queues[resource] and self._usage(resource) < self.limits[resource]:
             waiter = self._queues[resource].popleft()
             if waiter['cancelled']:
                 continue
@@ -184,6 +229,13 @@ class ResourceAdmission:
             if self._active[permit.resource].get(permit.request_id) is permit:
                 self._active[permit.resource].pop(permit.request_id)
             self._drain(permit.resource)
+            if permit.resource == 'cloud' and self.shared_cloud:
+                # A text task may free the last slot with no native queue event.
+                # This callback only signals the worker loop, never takes its mutex.
+                try:
+                    self._cloud_wakeup()
+                except RuntimeError:
+                    pass  # The native worker loop has already shut down.
 
     def cancel_waiters(self, request_id):
         """Wake queued dispatch only; a running preflight must unwind its own lease."""

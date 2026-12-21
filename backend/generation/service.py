@@ -311,15 +311,21 @@ class GenerationService:
         jobs = await self.prepare_batch(items)
         previous = None
         for job, item in zip(jobs, items):
+            cloud = (self.resources.shared_cloud and job['execution_kind'] == 'remote'
+                     and job['snapshot'].get('resource') == 'cloud')
             if item.get('recovery'):
                 self._schedule(job['request_id'], self.recover(job['request_id']))
             elif job['state'] == 'pending' and not self._barrier(job):
-                self._schedule(job['request_id'], self._dispatch_after(job['request_id'], previous))
-            previous = self._workers.get(job['request_id'], previous)
+                if cloud:
+                    self._schedule(job['request_id'], self.dispatch(job['request_id']))
+                else:
+                    self._schedule(job['request_id'], self._dispatch_after(job['request_id'], previous))
+            if not cloud:
+                previous = self._workers.get(job['request_id'], previous)
         return [await complete_blocking(self.public, job['request_id']) for job in jobs]
 
     async def _dispatch_after(self, request_id, previous):
-        # Register every row immediately, but retain the submitted batch order.
+        # Keep local work ordered even when cloud rows finish out of order.
         # Cancelling a queued row must not cancel its running predecessor.
         if previous is not None:
             await asyncio.gather(asyncio.shield(previous), return_exceptions=True)
@@ -483,9 +489,13 @@ class GenerationService:
             if job['state'] in TERMINAL_STATES:
                 return job
         if observation.state == 'cancelled':
-            if not job['cancel_requested']:
+            native_stop = (job['execution_kind'] == 'local'
+                           and (observation.metadata or {}).get('native_interrupted') is True)
+            if not job['cancel_requested'] and not native_stop:
                 return (await complete_blocking(self._transition, job, 'failed', error_code='native_execution_stopped'))
-            return await complete_blocking(self._confirm_cancelled, job['request_id'], provider_id=job['provider'], task_id=observation.task_id, confirmation='owned_native_execution_stopped' if job['execution_kind'] == 'local' else 'provider_cancelled')
+            return await complete_blocking(self._confirm_cancelled, job['request_id'],
+                provider_id=job['provider'], task_id=observation.task_id, native_stop=native_stop,
+                confirmation='owned_native_execution_stopped' if job['execution_kind'] == 'local' else 'provider_cancelled')
         if observation.state == 'failed':
             return (await complete_blocking(self._transition, job, 'failed', error_code=observation.error_code or 'provider_failed'))
         if observation.state in {'submitted', 'running'}:
@@ -770,7 +780,7 @@ class GenerationService:
                 task_id=job['provider_task_id'], confirmation='owned_native_execution_stopped' if job['execution_kind'] == 'local' else 'provider_cancelled')
         return (await complete_blocking(self.jobs.get, request_id))
 
-    def _confirm_cancelled(self, request_id, *, provider_id, task_id, confirmation):
+    def _confirm_cancelled(self, request_id, *, provider_id, task_id, confirmation, native_stop=False):
         """CAS against fresh facts without repeating the external cancellation.
 
         The normal observer can advance the same job while cancellation is in
@@ -786,9 +796,16 @@ class GenerationService:
             current = current_identity()
             if current['state'] in TERMINAL_STATES:
                 return current
-            if not current['cancel_requested']:
-                raise InvalidTransition('The original task has no cancellation intent.')
             try:
+                if not current['cancel_requested']:
+                    # Native queue controls bypass Studio's HTTP endpoint. Mirror
+                    # the owned history event without interrupting a second time.
+                    if not native_stop or current['execution_kind'] != 'local':
+                        raise InvalidTransition('The original task has no cancellation intent.')
+                    if current.get('control_intent') is None:
+                        current = self.jobs.record_control(request_id, 'interrupt',
+                            expected_version=current['version'], scope='native-queue')
+                    current = self.jobs.request_cancel(request_id, expected_version=current['version'])['job']
                 return self.jobs.confirm_cancelled(request_id, expected_version=current['version'],
                     provider_task_id=task_id, confirmation=confirmation)
             except Conflict:

@@ -67,10 +67,12 @@ class Diagnostics:
     async def read_capabilities(self, request):
         from aiohttp import web
         generation = getattr(self.server, '_creative_studio_generation', None)
+        queue = getattr(self.server, '_daelab_cloud_queue', None)
         return web.json_response({"schemaVersion": 1, "capabilities": capabilities(
             getattr(self.server, "_creative_studio_services", None) is not None,
             getattr(self.server, "_creative_studio_storage_error", None),
             getattr(self.server, "_creative_studio_integrated", ())),
+            "cloudConcurrency": queue.snapshot() if queue is not None else None,
             "localGeneration": {
                 "configured": bool(getattr(generation, 'providers', {})),
                 "readinessVerified": False,
